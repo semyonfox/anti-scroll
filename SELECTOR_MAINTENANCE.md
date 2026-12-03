@@ -40,35 +40,16 @@ Facebook issue tracker, and 2026 scraping guides for X/TikTok testid stability.
 ## 2. Update source selectors
 
 - Edit `src/constants.js` only for shared selector and route changes.
-- Add host coverage to `PRESETS` when a new site belongs in the supported list.
+- Add host coverage to `PRESETS` when a new site belongs in the supported list, then run `node scripts/generate-manifests.js`.
 - Add or adjust the matching cases in `scripts/smoke-test.js` for URL-level behavior.
-- Keep generated target folders out of hand edits; rebuild them with `scripts/verify.ps1` when PowerShell is available.
+- Rebuild the generated target folders with `pnpm build`.
 
 ## 3. Validate safely
 
-Run the full verification script when possible:
-
-```powershell
-.\scripts\verify.ps1
-```
-
-On systems without PowerShell, run the portable subset before opening a PR:
+Run the full verification suite before opening a PR.
 
 ```sh
-node --check src/constants.js
-node --check src/page-lock.js
-node --check src/background.js
-node --check src/content.js
-node --check popup/popup.js
-node scripts/smoke-test.js
-node scripts/background-message-test.js
-node scripts/storage-behavior-test.js
-node scripts/content-initialization-test.js
-node scripts/content-dom-behavior-test.js
-node scripts/popup-save-test.js
-python3 -m json.tool manifest.json >/dev/null
-python3 -m json.tool manifest.chromium.json >/dev/null
-python3 -m json.tool manifest.firefox.json >/dev/null
+pnpm verify
 ```
 
 ## 4. Manual browser check
