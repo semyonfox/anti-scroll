@@ -17,19 +17,12 @@ The first target is the browser layer: hide feed surfaces while keeping normal p
 
 1. Open `about:debugging#/runtime/this-firefox`.
 2. Choose "Load Temporary Add-on".
-3. Run `.\scripts\build-extension.ps1 -Target firefox`.
-4. Select `dist\firefox\manifest.json`.
+3. Run `node scripts/build-extension.js firefox`.
+4. Select `dist/firefox/manifest.json`.
 
-## Builds And Branches
+## Checks and builds
 
-Run both target builds:
-
-```powershell
-.\scripts\verify.ps1
-```
-
-PowerShell is required for that command. On Linux or macOS without PowerShell,
-run the local JavaScript checks from the repository root:
+Run the local checks from the repository root.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -37,10 +30,9 @@ pnpm exec playwright install chromium
 pnpm verify
 ```
 
-The JavaScript checks do not package the browser builds. `verify.ps1` also
-copies each target manifest and source files into `dist/`.
-
-Branch policy is in `BRANCHES.md`: `main` is the source of truth, while `chromium` and `firefox` are kept refreshed from it.
+Run `pnpm build` to package both browser targets in `dist/`. GitHub Actions
+runs `pnpm verify` and `pnpm build` on every push to `main` and every pull
+request. There are no per-browser branches.
 
 ## What It Does
 
@@ -56,7 +48,8 @@ Branch policy is in `BRANCHES.md`: `main` is the source of truth, while `chromiu
 - Uses narrow feed selectors and fails open if a page changes, instead of hiding the whole page by accident.
 - Allows typing fields by default.
 - Allows common DM/messaging pages by default.
-- Tracks blocked attempts locally only.
+- Tracks blocked attempts locally only, with a per-site and per-domain breakdown in the popup.
+- Has an opt-in "Share anonymous diagnostics" toggle. It stays disabled because no collector endpoint is configured in `src/telemetry.js`, so nothing is sent.
 - Research notes and source links for comparable extensions are in `RESEARCH.md`.
 - Selector update steps and review checklist are in `SELECTOR_MAINTENANCE.md`.
 

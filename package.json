@@ -2,6 +2,7 @@
   "name": "anti-scroll",
   "private": true,
   "scripts": {
+    "build": "node scripts/build-extension.js all",
     "verify": "node scripts/verify.js",
     "test:browser": "node scripts/browser-test.js"
   },
