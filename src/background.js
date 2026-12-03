@@ -1,679 +1,397 @@
-if (!globalThis.AntiScrollConfig && typeof importScripts === "function") {
-  importScripts("constants.js");
+// chrome loads this as a service worker, firefox loads shared.js first as a background script
+if (typeof importScripts === "function") {
+  importScripts("/src/shared.js");
 }
 
 (function startBackground(root) {
   "use strict";
 
-  const config = root.AntiScrollConfig;
-  const api = config.getApi();
-  const BADGE_ALARM = "anti-scroll-badge-refresh";
-  const ANALYTICS_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
-  const DYNAMIC_SCRIPT_IDS = [
-    "anti-scroll-dynamic-page-lock",
-    "anti-scroll-dynamic-content",
-  ];
+  const api = root.browser ?? root.chrome;
+  const AS = root.AntiScroll;
+  const local = api.storage.local;
+  const session = api.storage.session ?? api.storage.local;
+  const GATE_URL = api.runtime.getURL("gate/gate.html");
+  const EXTENSION_ORIGIN = api.runtime.getURL("");
+  const PASS_ALARM_PREFIX = "pass:";
+  const STATE_KEYS = ["settings", "pending", "stats", "passes", "cooldowns"];
 
-  if (!api?.runtime?.onMessage || !api?.storage) {
-    return;
+  // every read-modify-write goes through one queue so tabs can't race each other
+  let queue = Promise.resolve();
+  function serialized(task) {
+    const run = queue.then(task);
+    queue = run.catch(() => {});
+    return run;
   }
 
-  const { storageGet, storageSet } = config;
-  const enqueueReconciliation = createSerialQueue();
-  const enqueueAnalyticsMutation = createSerialQueue();
-  const enqueueSettingsUpdate = createSerialQueue();
-
-  function createSerialQueue() {
-    let tail = Promise.resolve();
-
-    return (task) => {
-      const result = tail.then(task, task);
-      tail = result.catch(() => {});
-      return result;
+  async function loadState(now = Date.now()) {
+    const stored = await local.get(STATE_KEYS);
+    const pending = AS.sanitizePending(stored.pending);
+    const applied = AS.applyDuePending(AS.sanitizeSettings(stored.settings), pending, now);
+    const state = {
+      settings: applied.settings,
+      pending: applied.pending,
+      stats: AS.sanitizeStats(stored.stats, now),
+      passes: AS.sanitizePasses(stored.passes, now),
+      cooldowns: AS.sanitizeCooldowns(stored.cooldowns, now),
     };
-  }
 
-  function actionApi() {
-    return api.action || api.browserAction;
-  }
-
-  function callExtensionApi(fn, details) {
-    return new Promise((resolve) => {
-      if (typeof fn !== "function") {
-        resolve();
-        return;
-      }
-
-      const result = fn(details, resolve);
-      if (result?.then) {
-        result.then(resolve);
-      }
-    });
-  }
-
-  function permissionsContains(details) {
-    if (!api.permissions?.contains) {
-      return Promise.resolve(true);
+    if (applied.pending.length !== pending.length) {
+      await local.set(state);
     }
-
-    return new Promise((resolve) => {
-      const result = api.permissions.contains(details, resolve);
-      if (result?.then) {
-        result.then(resolve);
-      }
-    });
+    return state;
   }
 
-  function permissionsRemove(details) {
-    if (!api.permissions?.remove) {
-      return Promise.resolve(false);
-    }
-
-    return new Promise((resolve, reject) => {
-      let settled = false;
-      const finish = (value) => {
-        if (!settled) {
-          settled = true;
-          resolve(value);
-        }
-      };
-
-      try {
-        const result = api.permissions.remove(details, finish);
-        if (result?.then) {
-          result.then(finish, reject);
-        }
-      } catch (error) {
-        reject(error);
-      }
-    });
+  function publicState(state, now = Date.now()) {
+    return { ...state, now, gateWaitSeconds: AS.gateWaitSeconds(state.stats.entered) };
   }
 
-  function alarmCreate(name, alarmInfo) {
-    const result = api.alarms?.create?.(name, alarmInfo);
-    return result?.then ? result : Promise.resolve();
-  }
-
-  function alarmClear(name) {
-    return new Promise((resolve) => {
-      const result = api.alarms?.clear?.(name, resolve);
-      if (result?.then) {
-        result.then(resolve);
-      } else if (!api.alarms?.clear) {
-        resolve();
-      }
-    });
-  }
-
-  function dynamicMatches(settings) {
-    if (settings.mode === config.MODES.DISABLED || !settings.enabled) {
-      return [];
-    }
-
-    if (settings.mode === config.MODES.ALL) {
-      return config.ALL_SITE_MATCH_PATTERNS;
-    }
-
-    return Array.from(
-      new Set(settings.customDomains.flatMap(config.getDomainMatchPatterns)),
-    );
-  }
-
-  async function removeNoLongerNeededPermissions(
-    previousSettings,
-    nextSettings,
-  ) {
-    const nextOrigins = new Set(dynamicMatches(nextSettings));
-    const removedOrigins = dynamicMatches(previousSettings).filter(
-      (origin) => !nextOrigins.has(origin),
-    );
-
-    if (!removedOrigins.length) {
-      return false;
-    }
-
-    return permissionsRemove({ origins: removedOrigins });
-  }
-
-  async function filterGrantedMatches(matches) {
-    const allowed = [];
-    const missing = [];
-
-    for (const origin of matches) {
-      if (await permissionsContains({ origins: [origin] })) {
-        allowed.push(origin);
-      } else {
-        missing.push(origin);
-      }
-    }
-
-    return { allowed, missing };
-  }
-
-  async function setRegistrationStatus(status) {
-    if (!api.storage?.local || !config.REGISTRATION_STATUS_KEY) {
-      return;
-    }
-
-    await storageSet(api.storage.local, {
-      [config.REGISTRATION_STATUS_KEY]: {
-        missingOrigins: status.missing,
-        error: status.error || "",
-      },
-    });
-  }
-
-  async function unregisterDynamicContentScripts() {
-    if (!api.scripting?.unregisterContentScripts) {
-      return;
-    }
-
+  async function sendToGate(tabId, params) {
     try {
-      await api.scripting.unregisterContentScripts({ ids: DYNAMIC_SCRIPT_IDS });
+      await api.tabs.update(tabId, { url: `${GATE_URL}?${new URLSearchParams(params)}` });
     } catch {
-      // The scripts may not be registered yet.
+      // the tab closed before we got to it
     }
   }
 
-  async function registerContentScripts(details) {
-    try {
-      await api.scripting.registerContentScripts(details);
-    } catch (error) {
-      const simplified = details.map(
-        ({ matchOriginAsFallback, world, ...script }) => script,
-      );
-      await api.scripting.registerContentScripts(simplified);
+  function tabKey(tabId) {
+    return `tab:${tabId}`;
+  }
+
+  // moving from one short straight to another inside the app is the feed
+  // advancing (swipe, next button or autoplay), so it needs a pass
+  function isSwipe(previousUrl, url, settings) {
+    const previous = previousUrl && AS.shortItemForUrl(previousUrl, settings);
+    const next = AS.shortItemForUrl(url, settings);
+    return Boolean(
+      previous && next && previous.site.id === next.site.id && previous.item !== next.item,
+    );
+  }
+
+  async function checkNavigation(details, inApp) {
+    if (details.frameId !== 0 || details.tabId < 0) {
+      return;
+    }
+    const url = AS.parseWebUrl(details.url);
+    if (!url) {
+      return;
+    }
+
+    const target = await serialized(async () => {
+      const state = await loadState();
+      const key = tabKey(details.tabId);
+      const previousUrl = (await session.get(key))[key];
+      await session.set({ [key]: url.href });
+      if (!state.settings.enabled) {
+        return null;
+      }
+      const host = AS.normalizeHost(url.hostname);
+      if (AS.cooldownFor(state.cooldowns, host)) {
+        return { reason: "cooldown", host, to: url.href };
+      }
+      // a frozen feed loads as normal and the page stops it scrolling instead
+      const site = AS.gatedSiteForUrl(url.href, state.settings);
+      if (site && !state.passes[site.id] && state.settings.blockStyle === "gate") {
+        return { reason: "gate", site: site.id, to: url.href };
+      }
+      const short = AS.shortItemForUrl(url.href, state.settings);
+      if (short && !state.passes[short.site.id] && inApp && isSwipe(previousUrl, url.href, state.settings)) {
+        return { reason: "gate", site: short.site.id, to: url.href };
+      }
+      return null;
+    });
+
+    if (target) {
+      await sendToGate(details.tabId, target);
     }
   }
 
-  async function syncDynamicContentScripts(settings) {
-    if (!api.scripting?.registerContentScripts) {
-      return;
+  async function grantPass(siteId, minutes, rawIntent) {
+    const site = AS.getSite(siteId);
+    const intent = AS.sanitizeIntent(rawIntent);
+    if (!site || !AS.PASS_MINUTES.includes(minutes) || !intent) {
+      throw new Error("invalid pass request");
     }
 
-    const matches = dynamicMatches(settings);
-    await unregisterDynamicContentScripts();
-
-    if (!matches.length) {
-      await setRegistrationStatus({ missing: [] });
-      return;
-    }
-
-    const { allowed, missing } = await filterGrantedMatches(matches);
-    if (!allowed.length) {
-      await setRegistrationStatus({ missing });
-      return;
-    }
-
-    try {
-      await registerContentScripts([
-        {
-          id: DYNAMIC_SCRIPT_IDS[0],
-          matches: allowed,
-          js: ["src/page-lock.js"],
-          runAt: "document_start",
-          allFrames: true,
-          matchAboutBlank: true,
-          matchOriginAsFallback: true,
-          world: "MAIN",
-        },
-        {
-          id: DYNAMIC_SCRIPT_IDS[1],
-          matches: allowed,
-          js: ["src/constants.js", "src/content.js"],
-          runAt: "document_start",
-          allFrames: true,
-          matchAboutBlank: true,
-          matchOriginAsFallback: true,
-        },
-      ]);
-      await setRegistrationStatus({ missing });
-    } catch (error) {
-      await setRegistrationStatus({ missing, error: String(error) });
-      throw error;
-    }
+    return serialized(async () => {
+      const now = Date.now();
+      const state = await loadState(now);
+      if (site.hosts.some((host) => AS.cooldownFor(state.cooldowns, host))) {
+        throw new Error(`${site.label} is in a cooldown`);
+      }
+      const until = now + minutes * 60 * 1000;
+      state.passes[site.id] = { until, intent };
+      state.stats.entered += 1;
+      await local.set(state);
+      await api.alarms.create(`${PASS_ALARM_PREFIX}${site.id}`, { when: until });
+      return publicState(state, now);
+    });
   }
 
-  // Registration and permission updates are multi-step browser API operations.
-  // Run them in order so an older update cannot finish after a newer one.
-  function reconcileDynamicContentScripts(previousSettings, nextSettings) {
-    return enqueueReconciliation(async () => {
-      if (previousSettings) {
-        try {
-          await removeNoLongerNeededPermissions(previousSettings, nextSettings);
-        } catch (error) {
-          console.warn(
-            "Could not remove no-longer-needed optional host permissions",
-            error,
-          );
+  async function expirePass(siteId) {
+    const { passes: storedPasses } = await local.get("passes");
+    const intent = AS.sanitizeIntent(storedPasses?.[siteId]?.intent);
+    const state = await serialized(() => loadState());
+    if (state.passes[siteId]) {
+      return;
+    }
+
+    const tabs = await api.tabs.query({});
+    for (const tab of tabs) {
+      if (tab.id === undefined || AS.passSiteForUrl(tab.url, state.settings)?.id !== siteId) {
+        continue;
+      }
+      if (state.settings.blockStyle === "freeze") {
+        // the page freezes the feed where it is, the gate is only a fallback
+        // for tabs whose content script isn't there to answer
+        const reply = await api.tabs
+          .sendMessage(tab.id, { type: "pass-ended", intent })
+          .catch(() => null);
+        if (reply?.frozen) {
+          continue;
         }
       }
-
-      try {
-        await syncDynamicContentScripts(nextSettings);
-        return { ok: true };
-      } catch (error) {
-        return { ok: false, error: String(error) };
-      }
-    });
-  }
-
-  async function getSettings() {
-    const stored = await storageGet(api.storage.sync, {
-      [config.SETTINGS_KEY]: config.DEFAULT_SETTINGS,
-    });
-    return config.sanitizeSettings(stored[config.SETTINGS_KEY]);
-  }
-
-  async function saveSettings(settings) {
-    await storageSet(api.storage.sync, {
-      [config.SETTINGS_KEY]: config.sanitizeSettings(settings),
-    });
-  }
-
-  // Seed-if-absent runs inside the settings queue so a popup write racing the
-  // install-time seed cannot be clobbered by a stale default.
-  function seedDefaultSettings() {
-    return enqueueSettingsUpdate(async () => {
-      const stored = await storageGet(api.storage.sync, {
-        [config.SETTINGS_KEY]: null,
-      });
-
-      if (!stored[config.SETTINGS_KEY]) {
-        await storageSet(api.storage.sync, {
-          [config.SETTINGS_KEY]: config.DEFAULT_SETTINGS,
-        });
-      }
-    });
-  }
-
-  async function ensureDefaults() {
-    await seedDefaultSettings();
-    const settings = await expireElapsedTimer();
-    await reconcileDynamicContentScripts(null, settings);
-    await updateBadge();
-  }
-
-  function badgeState(settings) {
-    if (
-      settings.mode === config.MODES.DISABLED ||
-      (settings.activeUntil && settings.activeUntil <= Date.now())
-    ) {
-      return {
-        text: "OFF",
-        color: "#6b7280",
-        title: "Anti Scroll: off",
-      };
+      await sendToGate(tab.id, { reason: "expired", site: siteId, intent, to: tab.url });
     }
+  }
 
-    if (settings.activeUntil) {
-      const minutes = Math.max(
-        1,
-        Math.ceil((settings.activeUntil - Date.now()) / 60000),
+  async function endPass(siteId) {
+    await serialized(async () => {
+      const { passes } = await local.get("passes");
+      if (passes?.[siteId]) {
+        passes[siteId].until = Date.now();
+        await local.set({ passes });
+      }
+    });
+    await api.alarms.clear(`${PASS_ALARM_PREFIX}${siteId}`);
+    await expirePass(siteId);
+  }
+
+  function checkpointKey(host) {
+    return `checkpoint:${host}`;
+  }
+
+  function detectionActive(settings, url, host) {
+    return (
+      settings.enabled &&
+      settings.detectEverywhere &&
+      !AS.isIgnored(settings, host) &&
+      !AS.passSiteForUrl(url, settings)
+    );
+  }
+
+  // what the page should stop scrolling: "short" holds you on the one short
+  // you opened, "feed" freezes a whole feed while the rest of the app works
+  function lockFor(url, state) {
+    const feed =
+      state.settings.blockStyle === "freeze" ? AS.gatedSiteForUrl(url, state.settings) : null;
+    const site = feed ?? AS.shortItemForUrl(url, state.settings)?.site;
+    if (!site || state.passes[site.id]) {
+      return null;
+    }
+    return feed ? "feed" : "short";
+  }
+
+  async function reportFeedTime(tab, ms) {
+    const url = AS.parseWebUrl(tab.url);
+    if (!url || !Number.isFinite(ms)) {
+      return { active: false };
+    }
+    const host = AS.normalizeHost(url.hostname);
+
+    const result = await serialized(async () => {
+      const now = Date.now();
+      const state = await loadState(now);
+      const lock = lockFor(url.href, state);
+      if (!detectionActive(state.settings, url.href, host)) {
+        return { active: false, lock };
+      }
+
+      const key = checkpointKey(host);
+      const previous = AS.sanitizeCheckpoint((await session.get(key))[key]);
+      const { state: next, due } = AS.advanceCheckpoint(
+        previous,
+        ms,
+        now,
+        state.settings.checkpointMinutes,
       );
-      const timeText =
-        minutes < 100 ? `${minutes}m` : `${Math.ceil(minutes / 60)}h`;
+
+      if (due === AS.FINAL_LEVEL) {
+        state.cooldowns[host] = now + AS.COOLDOWN_MS;
+        state.stats.checkpoints += 1;
+        await local.set(state);
+        await session.remove(key);
+        return { active: true, cooldown: true };
+      }
+
+      if (next) {
+        await session.set({ [key]: next });
+      }
       return {
-        text: timeText,
-        color: settings.mode === config.MODES.ALL ? "#ad2f2a" : "#116c5f",
-        title: `Anti Scroll: ${settings.mode}, ${minutes} min left`,
+        active: true,
+        lock,
+        tracking: Boolean(next),
+        due,
+        level: next?.level ?? 0,
+        feedMinutes: Math.max(1, Math.round((next?.feedMs ?? 0) / 60000)),
       };
-    }
-
-    if (settings.mode === config.MODES.ALL) {
-      return {
-        text: "ALL",
-        color: "#ad2f2a",
-        title: "Anti Scroll: all sites",
-      };
-    }
-
-    return {
-      text: "SEL",
-      color: "#116c5f",
-      title: "Anti Scroll: selected sites",
-    };
-  }
-
-  async function updateBadge(settings = null) {
-    const action = actionApi();
-    if (!action) {
-      return;
-    }
-
-    const nextSettings = settings || (await getSettings());
-    const badge = badgeState(nextSettings);
-
-    await Promise.all([
-      callExtensionApi(action.setBadgeText?.bind(action), { text: badge.text }),
-      callExtensionApi(action.setBadgeBackgroundColor?.bind(action), {
-        color: badge.color,
-      }),
-      callExtensionApi(action.setTitle?.bind(action), { title: badge.title }),
-    ]);
-  }
-
-  async function scheduleBadgeAlarm(settings = null) {
-    const nextSettings = settings || (await getSettings());
-    await alarmClear(BADGE_ALARM);
-
-    if (
-      !nextSettings.activeUntil ||
-      nextSettings.mode === config.MODES.DISABLED
-    ) {
-      return;
-    }
-
-    const now = Date.now();
-    if (nextSettings.activeUntil <= now) {
-      await expireElapsedTimer();
-      return;
-    }
-
-    await alarmCreate(BADGE_ALARM, {
-      when: Math.min(nextSettings.activeUntil, now + 60 * 1000),
     });
+
+    if (result.cooldown) {
+      await sendToGate(tab.id, { reason: "cooldown", host, to: url.href });
+    }
+    return result;
   }
 
-  // Expiry is a read-modify-write, so it re-reads inside the settings queue
-  // and never writes from a stale snapshot passed by a caller.
-  function expireElapsedTimer() {
-    return enqueueSettingsUpdate(async () => {
-      const current = await getSettings();
-      if (!current.activeUntil || current.activeUntil > Date.now()) {
-        return current;
+  async function resolveCheckpoint(tab, outcome) {
+    const url = AS.parseWebUrl(tab.url);
+    if (!url || (outcome !== "continue" && outcome !== "leave")) {
+      throw new Error("invalid check-in answer");
+    }
+    const host = AS.normalizeHost(url.hostname);
+
+    const level = await serialized(async () => {
+      const state = await loadState();
+      const key = checkpointKey(host);
+      const previous = AS.sanitizeCheckpoint((await session.get(key))[key]);
+      if (!previous?.awaiting) {
+        return previous?.level ?? 0;
       }
-
-      const expiredSettings = {
-        ...current,
-        mode: config.MODES.DISABLED,
-        activeUntil: null,
-      };
-
-      await saveSettings(expiredSettings);
-      return config.sanitizeSettings(expiredSettings);
+      const next = AS.resolveCheckpoint(previous, outcome, state.settings.checkpointMinutes);
+      await session.set({ [key]: next });
+      state.stats.checkpoints += 1;
+      if (outcome === "leave") {
+        state.stats.left += 1;
+      }
+      await local.set(state);
+      return next.level;
     });
-  }
 
-  function freshAnalytics(value) {
-    const analytics = config.sanitizeAnalytics(value);
-    if (
-      analytics.lastAt &&
-      Date.now() - analytics.lastAt > ANALYTICS_RETENTION_MS
-    ) {
-      return config.sanitizeAnalytics(config.EMPTY_ANALYTICS);
+    if (outcome === "leave") {
+      await sendToGate(tab.id, { reason: "left", host });
     }
-
-    return analytics;
+    return { level };
   }
 
-  function incrementCounter(record, key) {
-    record[key] = (Object.hasOwn(record, key) ? record[key] : 0) + 1;
-  }
-
-  function trimDomainAnalytics(byDomain) {
-    const entries = Object.entries(byDomain);
-    if (entries.length <= config.MAX_ANALYTICS_DOMAINS) {
-      return byDomain;
-    }
-
-    const trimmed = config.createRecord();
-    entries
-      .sort((first, second) => second[1] - first[1])
-      .slice(0, config.MAX_ANALYTICS_DOMAINS)
-      .forEach(([domain, count]) => {
-        trimmed[domain] = count;
-      });
-    return trimmed;
-  }
-
-  function senderHttpUrl(sender) {
-    try {
-      const parsed = new URL(sender?.url || sender?.tab?.url || "");
-      if (!["http:", "https:"].includes(parsed.protocol)) {
+  // the card shown when you try to scroll a frozen feed or past a single short
+  async function lockChoice(tab, choice) {
+    const url = AS.parseWebUrl(tab.url);
+    const result = await serialized(async () => {
+      const state = await loadState();
+      const site = url && AS.passSiteForUrl(url.href, state.settings);
+      if (!site) {
         return null;
       }
-      return parsed;
-    } catch {
+      if (choice === "leave") {
+        state.stats.left += 1;
+        await local.set(state);
+        return { reason: "left", host: AS.normalizeHost(url.hostname) };
+      }
+      if (choice === "gate") {
+        return { reason: "gate", site: site.id, to: url.href };
+      }
       return null;
+    });
+    if (result) {
+      await sendToGate(tab.id, result);
     }
+    return {};
   }
 
-  function validatedAttempt(message, sender) {
-    const matchType =
-      typeof message.matchType === "string" ? message.matchType : "";
-    if (!["all", "preset", "custom", "feed"].includes(matchType)) {
-      return null;
-    }
-
-    const parsedSender = senderHttpUrl(sender);
-    if (!parsedSender) {
-      return null;
-    }
-
-    const senderUrl = parsedSender.href;
-    const senderHost = config.normalizeHost(parsedSender.hostname);
-
-    const presetId =
-      typeof message.presetId === "string" &&
-      config.getPresetById(message.presetId)
-        ? message.presetId
-        : null;
-    if (matchType === "preset" || matchType === "feed") {
-      const preset = presetId ? config.getPresetById(presetId) : null;
-      if (
-        !preset ||
-        !preset.domains.some((domain) =>
-          config.domainMatches(senderHost, domain),
-        )
-      ) {
-        return null;
-      }
-    }
-
-    const claimedDomain = config.normalizeDomainInput(
-      message.domain || message.host || senderHost,
-    );
-    if (
-      matchType === "custom" &&
-      !config.domainMatches(senderHost, claimedDomain)
-    ) {
-      return null;
-    }
-
-    return {
-      matchType,
-      presetId,
-      domain: matchType === "all" ? "" : claimedDomain,
-      senderUrl,
-    };
-  }
-
-  function analyticsPayloadFromMatch(payload, match) {
-    if (!match?.active || match.type !== payload.matchType) {
-      return null;
-    }
-
-    if (payload.matchType === "preset" || payload.matchType === "feed") {
-      if (!payload.presetId || match.presetId !== payload.presetId) {
-        return null;
-      }
-    }
-
-    return {
-      matchType: match.type,
-      presetId: match.presetId || null,
-      domain:
-        match.type === "all"
-          ? ""
-          : match.domain || match.host || payload.domain,
-    };
-  }
-
-  function recordBlockedAttempt(payload) {
-    return enqueueAnalyticsMutation(async () => {
-      const settings = await getSettings();
-      const verifiedPayload = analyticsPayloadFromMatch(
-        payload,
-        config.matchShield(payload.senderUrl, settings),
-      );
-      if (!verifiedPayload) {
-        return null;
-      }
-
-      const stored = await storageGet(api.storage.local, {
-        [config.ANALYTICS_KEY]: config.EMPTY_ANALYTICS,
-      });
-      const analytics = freshAnalytics(stored[config.ANALYTICS_KEY]);
-      const siteKey =
-        verifiedPayload.matchType === "all"
-          ? "all"
-          : verifiedPayload.presetId || "custom";
-      const domain = config.normalizeDomainInput(verifiedPayload.domain);
-
-      analytics.total += 1;
-      analytics.lastAt = Date.now();
-      incrementCounter(analytics.bySite, siteKey);
-
-      if (domain) {
-        incrementCounter(analytics.byDomain, domain);
-        analytics.byDomain = trimDomainAnalytics(analytics.byDomain);
-      }
-
-      await storageSet(api.storage.local, {
-        [config.ANALYTICS_KEY]: analytics,
-      });
-
-      return analytics;
+  async function recordLeft() {
+    return serialized(async () => {
+      const state = await loadState();
+      state.stats.left += 1;
+      await local.set(state);
+      return publicState(state);
     });
   }
 
-  function resetAnalytics() {
-    return enqueueAnalyticsMutation(async () => {
-      await storageSet(api.storage.local, {
-        [config.ANALYTICS_KEY]: config.EMPTY_ANALYTICS,
-      });
-      return config.EMPTY_ANALYTICS;
+  async function requestChange(rawChange) {
+    const change = AS.sanitizeChange(rawChange);
+    if (!change) {
+      throw new Error("invalid change");
+    }
+    return serialized(async () => {
+      const now = Date.now();
+      const state = await loadState(now);
+      Object.assign(state, AS.queueChange(state.settings, state.pending, change, now));
+      await local.set(state);
+      return publicState(state, now);
     });
   }
 
-  api.runtime.onInstalled?.addListener(() => {
-    ensureDefaults().catch(() => {});
-  });
-
-  api.runtime.onStartup?.addListener(() => {
-    ensureDefaults().catch(() => {});
-  });
-
-  api.alarms?.onAlarm?.addListener((alarm) => {
-    if (alarm.name !== BADGE_ALARM) {
-      return;
-    }
-
-    expireElapsedTimer()
-      .then((settings) => updateBadge(settings))
-      .then(() => scheduleBadgeAlarm())
-      .catch(() => {});
-  });
-
-  api.storage.onChanged.addListener((changes, areaName) => {
-    if (areaName !== "sync" || !changes[config.SETTINGS_KEY]) {
-      return;
-    }
-
-    const previousSettings = config.sanitizeSettings(
-      changes[config.SETTINGS_KEY].oldValue,
-    );
-    const settings = config.sanitizeSettings(
-      changes[config.SETTINGS_KEY].newValue,
-    );
-    updateBadge(settings).catch(() => {});
-    scheduleBadgeAlarm(settings).catch(() => {});
-    reconcileDynamicContentScripts(previousSettings, settings).catch(() => {});
-  });
-
-  ensureDefaults().catch(() => {});
-
-  // Grants and revocations made outside the popup (browser site settings)
-  // never touch storage, so re-filter registrations when they happen.
-  // Coalesce bursts into one queued pass; our own removals converge because
-  // reconciliation without a previous snapshot never revokes anything.
-  let permissionSyncQueued = false;
-
-  function refreshDynamicRegistration() {
-    if (permissionSyncQueued) {
-      return;
-    }
-
-    permissionSyncQueued = true;
-    Promise.resolve().then(() => {
-      permissionSyncQueued = false;
-      getSettings()
-        .then((settings) => reconcileDynamicContentScripts(null, settings))
-        .catch(() => {});
+  async function cancelPending(id) {
+    return serialized(async () => {
+      const state = await loadState();
+      state.pending = state.pending.filter((item) => item.id !== id);
+      await local.set(state);
+      return publicState(state);
     });
   }
 
-  api.permissions?.onAdded?.addListener(refreshDynamicRegistration);
-  api.permissions?.onRemoved?.addListener(refreshDynamicRegistration);
+  function isExtensionPage(sender) {
+    return sender.id === api.runtime.id && String(sender.url).startsWith(EXTENSION_ORIGIN);
+  }
 
-  api.webNavigation?.onHistoryStateUpdated?.addListener((details) => {
-    if (details.frameId !== 0 || !details.tabId) {
-      return;
+  async function handleMessage(message, sender) {
+    const type = message?.type;
+
+    // content scripts only get to report about the tab they live in
+    if (!isExtensionPage(sender)) {
+      if (!sender.tab?.id || sender.frameId !== 0) {
+        throw new Error("unexpected sender");
+      }
+      if (type === "feed-time") {
+        return reportFeedTime(sender.tab, message.ms);
+      }
+      if (type === "checkpoint-resolve") {
+        return resolveCheckpoint(sender.tab, message.outcome);
+      }
+      if (type === "lock-choice") {
+        return lockChoice(sender.tab, message.choice);
+      }
+      throw new Error("unknown message");
     }
 
-    api.tabs?.sendMessage?.(details.tabId, {
-      type: "anti-scroll-location-change",
-      url: details.url,
-    });
-  });
+    switch (type) {
+      case "get-state":
+        return publicState(await serialized(() => loadState()));
+      case "grant-pass":
+        return grantPass(message.site, message.minutes, message.intent);
+      case "end-pass":
+        await endPass(message.site);
+        return publicState(await serialized(() => loadState()));
+      case "left":
+        return recordLeft();
+      case "close-tab":
+        if (sender.tab?.id !== undefined) {
+          await api.tabs.remove(sender.tab.id);
+        }
+        return {};
+      case "change":
+        return requestChange(message.change);
+      case "cancel-pending":
+        return cancelPending(message.id);
+      default:
+        throw new Error("unknown message");
+    }
+  }
 
   api.runtime.onMessage.addListener((message, sender, sendResponse) => {
-    if (!message || typeof message !== "object") {
-      return false;
+    handleMessage(message, sender).then(sendResponse, (error) =>
+      sendResponse({ error: String(error?.message ?? error) }),
+    );
+    return true;
+  });
+
+  // full page loads and in-app route changes (pushState) both need the gate
+  api.webNavigation.onBeforeNavigate.addListener((details) => void checkNavigation(details, false));
+  api.webNavigation.onHistoryStateUpdated.addListener((details) => void checkNavigation(details, true));
+  api.tabs.onRemoved.addListener((tabId) => void session.remove(tabKey(tabId)));
+
+  api.alarms.onAlarm.addListener((alarm) => {
+    if (alarm.name.startsWith(PASS_ALARM_PREFIX)) {
+      void expirePass(alarm.name.slice(PASS_ALARM_PREFIX.length));
     }
-
-    if (sender?.id && sender.id !== api.runtime.id) {
-      return false;
-    }
-
-    if (message.type === "anti-scroll-attempt") {
-      const payload = validatedAttempt(message, sender);
-      if (!payload) {
-        sendResponse({ ok: false, error: "Invalid analytics payload" });
-        return false;
-      }
-
-      recordBlockedAttempt(payload)
-        .then((analytics) => {
-          if (!analytics) {
-            sendResponse({
-              ok: false,
-              error: "Attempt no longer matches active settings",
-            });
-            return;
-          }
-          sendResponse({ ok: true, analytics });
-        })
-        .catch((error) => sendResponse({ ok: false, error: String(error) }));
-      return true;
-    }
-
-    if (message.type === "anti-scroll-sync-content-scripts") {
-      getSettings()
-        .then((settings) => reconcileDynamicContentScripts(null, settings))
-        .then(sendResponse)
-        .catch((error) => sendResponse({ ok: false, error: String(error) }));
-      return true;
-    }
-
-    if (message.type === "anti-scroll-reset-analytics") {
-      resetAnalytics()
-        .then((analytics) => sendResponse({ ok: true, analytics }))
-        .catch((error) => sendResponse({ ok: false, error: String(error) }));
-      return true;
-    }
-
-    return false;
   });
 })(globalThis);

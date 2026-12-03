@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Anti Scroll</title>
+    <link rel="stylesheet" href="../src/theme.css">
+    <link rel="stylesheet" href="gate.css">
+  </head>
+  <body data-phase="rest">
+    <main class="threshold">
+      <div class="orb-wrap" aria-hidden="true">
+        <svg class="ring" viewBox="0 0 120 120">
+          <circle class="ring-track" cx="60" cy="60" r="57" />
+          <circle class="ring-progress" id="ring" cx="60" cy="60" r="57" pathLength="100" />
+        </svg>
+        <div class="orb"></div>
+      </div>
+
+      <section id="view-gate" class="copy" hidden>
+        <p class="eyebrow" id="gate-site"></p>
+        <h1>Take a breath first.</h1>
+        <p class="cue" id="gate-cue">Breathe in…</p>
+        <p class="wait" id="gate-wait"></p>
+
+        <form id="gate-form" class="intent-form" hidden>
+          <label for="intent" class="question">What are you here for?</label>
+          <input id="intent" class="intent" maxlength="120" autocomplete="off" placeholder="one thing, in a few words" required>
+
+          <fieldset class="segmented">
+            <legend class="eyebrow">For how long</legend>
+            <div class="segments" id="minutes"></div>
+          </fieldset>
+        </form>
+
+        <div class="actions">
+          <button type="button" id="leave" class="button-ink">Leave</button>
+          <button type="submit" id="enter" class="button-quiet" form="gate-form" hidden>Go in</button>
+        </div>
+      </section>
+
+      <section id="view-message" class="copy" hidden>
+        <p class="eyebrow" id="message-eyebrow"></p>
+        <h1 id="message-title"></h1>
+        <p class="clock" id="message-time" hidden></p>
+        <p class="lede" id="message-body"></p>
+        <div class="actions">
+          <button type="button" id="close-tab" class="button-ink">Close tab</button>
+          <button type="button" id="reenter" class="button-quiet" hidden>Go back in</button>
+        </div>
+      </section>
+
+      <p id="error" class="error" role="alert" hidden></p>
+      <p class="tally" id="tally"></p>
+    </main>
+    <script src="../src/shared.js"></script>
+    <script src="gate.js"></script>
+  </body>
+</html>

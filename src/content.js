@@ -1,1283 +1,498 @@
-(function startAntiScroll(root) {
+(function startShortVideoGuard(root) {
   "use strict";
 
-  const config = root.AntiScrollConfig;
-  const api = config.getApi();
-
-  if (!api?.storage || !api?.runtime) {
+  const api = root.browser ?? root.chrome;
+  if (root.top !== root || !api?.runtime?.sendMessage) {
     return;
   }
 
-  const MAIN_LOCK_TOKEN_REQUEST_EVENT = "anti-scroll-main-lock-token-request";
-  const MAIN_LOCK_TOKEN_RESPONSE_PREFIX =
-    "anti-scroll-main-lock-token-response:";
-  const MAIN_LOCK_STATE_PREFIX = "anti-scroll-main-lock-state:";
-  const SCROLLABLE_OVERFLOW = /^(auto|scroll|overlay)$/;
-  const MAX_SCAN_COUNT = 900;
-  const SCROLL_RECHECK_MS = 2000;
-  const SCROLL_KEYS = new Set([
-    " ",
-    "ArrowDown",
-    "ArrowLeft",
-    "ArrowRight",
-    "ArrowUp",
-    "End",
-    "Home",
-    "PageDown",
-    "PageUp",
-    "Spacebar",
-  ]);
+  const TICK_MS = 1000;
+  const REPORT_EVERY_MS = 15 * 1000;
+  // swiping within this window counts as actively watching the feed
+  const ACTIVE_WINDOW_MS = 20 * 1000;
+  const SHORT_VIDEOS_FOR_FEED = 3;
+  const SCROLL_KEYS = new Set(["ArrowDown", "ArrowUp", "PageDown", "PageUp"]);
+  // keys that move the page without arrows, including site shortcuts like j and k
+  const PAGE_KEYS = new Set([...SCROLL_KEYS, " ", "Home", "End", "j", "k"]);
+  const GREY_ATTRIBUTE = "data-anti-scroll-grey";
+  const OPEN_ATTRIBUTE = "data-anti-scroll-card";
 
-  let settings = config.DEFAULT_SETTINGS;
-  let activeMatch = null;
-  let shieldMatch = null;
-  let locked = false;
-  let rootPosition = { x: 0, y: 0 };
-  let restoringScroll = false;
-  let lastAttemptAt = 0;
-  let activeUntilTimer = null;
-  let scanTimer = null;
-  let periodicScanTimer = null;
-  let mutationObserver = null;
-  let surfaceObserver = null;
-  let surfaceTimer = null;
-  const pendingSurfaceRoots = new Set();
-  let pointerStart = null;
-  let mainLockToken = null;
-  let mainLockStateEvent = null;
-  let lockListenersAttached = false;
-  let lastSeenHref = location.href;
+  const CHECKIN_TEXT = [
+    ["Still on purpose?", (m) => `You've been swiping through videos here for about ${m} min.`],
+    ["Quick check-in", (m) => `${m} min of short videos. Still getting something out of this?`],
+    ["Time check", (m) => `About ${m} min of video feed so far. Is this what you meant to do?`],
+    ["Worth it?", (m) => `${m} min in. Done, or is there something you're after?`],
+  ];
 
-  const scrollContainers = new Set();
-  const scrollPositions = new WeakMap();
-  const surfaceTargets = new Set();
-  const scrollCheckCache = new WeakMap();
-  const FEED_SELECTORS = config.FEED_SELECTORS;
+  let isFeed = false;
+  // "short", "feed" or null, see lockFor in the background
+  let lock = null;
+  let lockHref = null;
+  let lockScrollY = 0;
+  let lastInputAt = 0;
+  let lastActivityAt = 0;
+  let lastTickAt = Date.now();
+  let lastHref = location.href;
+  let unreportedMs = 0;
+  let cardOpen = false;
+  const seenVideoSources = new WeakMap();
+  let shortVideoCount = 0;
 
-  function buildFeedSelectorCss() {
-    const rules = [];
-
-    for (const [presetId, selectors] of Object.entries(FEED_SELECTORS)) {
-      for (const selector of selectors) {
-        rules.push(`
-          :root[data-anti-scroll-feed-surface="true"][data-anti-scroll-feed-preset="${presetId}"] ${selector} {
-            display: none !important;
-            visibility: hidden !important;
-            pointer-events: none !important;
-          }
-        `);
-      }
-    }
-
-    return rules.join("\n");
+  function isEditable(target) {
+    return (
+      target instanceof Element &&
+      (target.isContentEditable || Boolean(target.closest("input, textarea, select")))
+    );
   }
 
-  const { storageGet } = config;
+  // the page itself, a snapping scroller or one taking up most of the screen is
+  // the feed, while side scrollers like comments or a chat list stay usable
+  function scrollsTheFeed(target) {
+    for (
+      let element = target instanceof Element ? target : null;
+      element && element !== document.body && element !== document.documentElement;
+      element = element.parentElement
+    ) {
+      const style = getComputedStyle(element);
+      if (/(auto|scroll)/.test(style.overflowY) && element.scrollHeight > element.clientHeight + 1) {
+        const snaps = style.scrollSnapType !== "none" && style.scrollSnapType !== "";
+        const rect = element.getBoundingClientRect();
+        return (
+          snaps || (rect.width >= root.innerWidth * 0.5 && rect.height >= root.innerHeight * 0.6)
+        );
+      }
+    }
+    return true;
+  }
+
+  function blockFeedScroll(event) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    showLockCard();
+  }
+
+  // catches what the listeners can't, like dragging the scrollbar or a site's
+  // own shortcut keys. scrolls the page does by itself just move the anchor
+  function onPageScroll() {
+    if (location.href !== lockHref) {
+      return;
+    }
+    // smooth scrolling keeps going after the first undo, so keep undoing
+    if ((cardOpen || Date.now() - lastInputAt < 1000) && Math.abs(root.scrollY - lockScrollY) > 2) {
+      root.scrollTo({ left: root.scrollX, top: lockScrollY, behavior: "instant" });
+      showLockCard();
+    } else {
+      lockScrollY = root.scrollY;
+    }
+  }
+
+  function onWheel(event) {
+    if (Math.abs(event.deltaY) > Math.abs(event.deltaX) && scrollsTheFeed(event.target)) {
+      blockFeedScroll(event);
+    }
+  }
+
+  function onTouchMove(event) {
+    if (scrollsTheFeed(event.target)) {
+      blockFeedScroll(event);
+    }
+  }
+
+  // a single short keeps space for play and pause, a frozen feed blocks every
+  // key that would move it
+  function onKeyDown(event) {
+    const keys = lock === "feed" ? PAGE_KEYS : SCROLL_KEYS;
+    if (keys.has(event.key) && !isEditable(event.target)) {
+      blockFeedScroll(event);
+    }
+  }
+
+  // blocking listeners can't be passive, which slows scrolling, so they only
+  // exist while something is locked
+  function setLock(kind) {
+    if (kind && location.href !== lockHref) {
+      lockHref = location.href;
+      lockScrollY = root.scrollY;
+    }
+    if (Boolean(kind) !== Boolean(lock)) {
+      const method = kind ? "addEventListener" : "removeEventListener";
+      root[method]("wheel", onWheel, { capture: true, passive: false });
+      root[method]("touchmove", onTouchMove, { capture: true, passive: false });
+      root[method]("keydown", onKeyDown, { capture: true });
+      root[method]("scroll", onPageScroll, { passive: true });
+    }
+    lock = kind;
+    if (!kind) {
+      lockHref = null;
+    }
+  }
+
+  // short-video feeds on any site: big playing videos that change as you swipe
+  function checkShortVideos(now) {
+    if (now - lastActivityAt > 1500) {
+      return;
+    }
+    for (const video of document.getElementsByTagName("video")) {
+      if (video.paused || !video.currentSrc) {
+        continue;
+      }
+      const rect = video.getBoundingClientRect();
+      const tall = rect.height >= root.innerHeight * 0.6;
+      const inView = rect.top > -root.innerHeight * 0.2 && rect.bottom < root.innerHeight * 1.2;
+      if (tall && inView && seenVideoSources.get(video) !== video.currentSrc) {
+        seenVideoSources.set(video, video.currentSrc);
+        shortVideoCount += 1;
+      }
+    }
+  }
+
+  function tick() {
+    const now = Date.now();
+    const elapsed = Math.min(now - lastTickAt, 5 * TICK_MS);
+    lastTickAt = now;
+
+    // in-app navigation can move between a single short and other pages
+    if (location.href !== lastHref) {
+      lastHref = location.href;
+      void report();
+    }
+
+    if (!isFeed) {
+      checkShortVideos(now);
+      isFeed = shortVideoCount >= SHORT_VIDEOS_FOR_FEED;
+    }
+
+    const watching =
+      isFeed &&
+      !cardOpen &&
+      document.visibilityState === "visible" &&
+      now - lastActivityAt < ACTIVE_WINDOW_MS;
+    if (watching) {
+      unreportedMs += elapsed;
+      if (unreportedMs >= REPORT_EVERY_MS) {
+        void report();
+      }
+    }
+  }
+
+  async function send(message) {
+    try {
+      const reply = await api.runtime.sendMessage(message);
+      return reply && !reply.error ? reply : null;
+    } catch {
+      // the extension was reloaded or removed, this page's copy is orphaned
+      return null;
+    }
+  }
+
+  async function report() {
+    const ms = unreportedMs;
+    unreportedMs = 0;
+    const reply = await send({ type: "feed-time", ms });
+    setLock(reply?.lock ?? null);
+    if (!reply?.active) {
+      setGrey(false);
+      return;
+    }
+    // a site already in a feed session doesn't need to prove itself again after a reload
+    isFeed ||= reply.tracking;
+    setGrey(reply.level >= 2 || reply.due === 2);
+    if (reply.due === 1 || reply.due === 2) {
+      showCheckin(reply.due, reply.feedMinutes);
+    }
+  }
 
   function ensureStyle() {
     if (document.getElementById("anti-scroll-style")) {
       return;
     }
-
     const style = document.createElement("style");
     style.id = "anti-scroll-style";
     style.textContent = `
-      :root[data-anti-scroll-locked="true"],
-      :root[data-anti-scroll-locked="true"] body {
+      html[${GREY_ATTRIBUTE}] body {
+        filter: grayscale(1) !important;
+        transition: filter 45s linear !important;
+      }
+      html[${OPEN_ATTRIBUTE}], html[${OPEN_ATTRIBUTE}] body {
         overflow: hidden !important;
-        overscroll-behavior: none !important;
       }
+    `;
+    (document.head ?? document.documentElement).append(style);
+  }
 
-      :root[data-anti-scroll-locked="true"] {
-        scroll-behavior: auto !important;
-      }
+  function setGrey(on) {
+    if (on) {
+      ensureStyle();
+    }
+    document.documentElement.toggleAttribute(GREY_ATTRIBUTE, on);
+  }
 
-      :root[data-anti-scroll-locked="true"] * {
-        scroll-behavior: auto !important;
-        overscroll-behavior: contain !important;
-      }
+  // one card shell for every prompt, isolated from page styles in a closed shadow root
+  function openCard({ eyebrow, title, body, reasonLabel = null, actions }) {
+    if (cardOpen) {
+      return null;
+    }
+    cardOpen = true;
+    ensureStyle();
 
-      :root[data-anti-scroll-shield="true"],
-      :root[data-anti-scroll-shield="true"] body {
-        overflow: hidden !important;
-        background: #f7f8f8 !important;
-      }
-
-      :root[data-anti-scroll-shield="true"] body > :not(#anti-scroll-shield) {
-        visibility: hidden !important;
-        pointer-events: none !important;
-      }
-
-      #anti-scroll-shield {
-        position: fixed !important;
-        inset: 0 !important;
-        z-index: 2147483647 !important;
-        display: grid !important;
-        place-items: center !important;
-        padding: 24px !important;
-        background: #f7f8f8 !important;
-        color: #15191d !important;
-        font: 500 15px/1.4 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif !important;
-      }
-
-      #anti-scroll-shield strong {
-        display: block !important;
-        margin-bottom: 6px !important;
-        font-size: 18px !important;
-        line-height: 1.2 !important;
-        letter-spacing: 0 !important;
-      }
-
-      #anti-scroll-shield p {
-        margin: 0 !important;
-        max-width: 360px !important;
-        color: #697178 !important;
-        text-align: center !important;
-      }
-
-      :root[data-anti-scroll-feed-surface="true"] [data-anti-scroll-feed-target="true"] {
-        display: none !important;
-        visibility: hidden !important;
-        pointer-events: none !important;
-      }
-
-      #anti-scroll-feed-placeholder {
-        box-sizing: border-box !important;
-        width: min(680px, calc(100% - 24px)) !important;
-        min-height: 180px !important;
-        display: grid !important;
-        place-items: center !important;
-        margin: 12px auto !important;
-        padding: 24px !important;
-        border: 1px solid rgba(21, 25, 29, 0.12) !important;
-        border-radius: 8px !important;
-        background: #f7f8f8 !important;
-        color: #15191d !important;
-        font: 500 15px/1.4 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif !important;
-        text-align: center !important;
-      }
-
-      #anti-scroll-feed-placeholder strong {
-        display: block !important;
-        margin-bottom: 6px !important;
-        font-size: 18px !important;
-        line-height: 1.2 !important;
-        letter-spacing: 0 !important;
-      }
-
-      #anti-scroll-feed-placeholder p {
-        margin: 0 !important;
-        color: #697178 !important;
-      }
-
-      ${buildFeedSelectorCss()}
+    const host = document.createElement("div");
+    host.style.cssText = "all: initial; position: fixed; inset: 0; z-index: 2147483647;";
+    const shadow = host.attachShadow({ mode: "closed" });
+    shadow.innerHTML = `
+      <style>
+        :host { all: initial; }
+        .backdrop {
+          --paper: #f6f1e8; --ink: #201c17; --soft: #645b4f; --hair: #d9cfbe; --ember: #bf4d28; --focus: #2c6b6f;
+          --serif: "Fraunces", "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+          position: fixed; inset: 0; display: grid; place-items: center; padding: 24px;
+          background: rgb(22 19 15 / 0.5);
+          backdrop-filter: blur(3px);
+          font: 400 15px/1.5 ui-sans-serif, system-ui, sans-serif;
+          animation: fade 300ms ease-out both;
+        }
+        section {
+          box-sizing: border-box; width: min(420px, 100%); padding: 28px 28px 24px;
+          border-radius: 20px; background: var(--paper); color: var(--ink);
+          box-shadow: 0 30px 80px -30px rgb(0 0 0 / 0.55);
+          animation: rise 450ms cubic-bezier(0.22, 1, 0.36, 1) both;
+        }
+        .eyebrow {
+          display: flex; align-items: center; gap: 8px; margin: 0 0 12px;
+          font-size: 11px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; color: var(--soft);
+        }
+        .dot {
+          width: 8px; height: 8px; border-radius: 50%; background: var(--ember);
+          animation: breathe 4s ease-in-out infinite alternate;
+        }
+        h2 { margin: 0 0 8px; font: 420 28px/1.1 var(--serif); letter-spacing: -0.015em; }
+        p { margin: 0 0 22px; color: var(--soft); }
+        label { display: block; margin: 0 0 4px; font-weight: 700; }
+        input {
+          box-sizing: border-box; width: 100%; margin: 0 0 22px; padding: 6px 0 8px;
+          border: 0; border-bottom: 1.5px solid var(--hair); border-radius: 0; background: transparent;
+          font: italic 20px/1.3 var(--serif); color: inherit;
+        }
+        input:focus { outline: none; border-bottom-color: var(--ember); }
+        .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 16px; }
+        button { font: inherit; font-weight: 700; cursor: pointer; }
+        button.primary {
+          flex: 1 0 100%; padding: 12px 18px; border: 0; border-radius: 999px; background: var(--ink); color: var(--paper);
+        }
+        button.quiet {
+          padding: 10px 4px 2px; border: 0; background: none; color: var(--soft);
+          text-decoration: underline; text-decoration-color: var(--hair); text-underline-offset: 5px;
+        }
+        button.quiet:hover { color: var(--ink); text-decoration-color: var(--ember); }
+        button:disabled { opacity: 0.4; cursor: default; }
+        button:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+        @keyframes fade { from { opacity: 0; } }
+        @keyframes rise { from { opacity: 0; transform: translateY(14px) scale(0.98); } }
+        @keyframes breathe { from { transform: scale(0.6); opacity: 0.6; } to { transform: scale(1.15); } }
+        @media (prefers-color-scheme: dark) {
+          .backdrop { --paper: #1f1b16; --ink: #eee6d8; --soft: #a99f8f; --hair: #3a332a; --ember: #e57a4f; --focus: #7cc1c4; }
+        }
+        @media (prefers-reduced-motion: reduce) {
+          .backdrop, section, .dot { animation: none; }
+        }
+      </style>
+      <div class="backdrop">
+        <section role="dialog" aria-modal="true" aria-labelledby="title" aria-describedby="body">
+          <p class="eyebrow"><span class="dot"></span><span id="eyebrow"></span></p>
+          <h2 id="title"></h2>
+          <p id="body"></p>
+          <form>
+            <div class="reason" hidden>
+              <label for="reason"></label>
+              <input id="reason" autocomplete="off" maxlength="120">
+            </div>
+            <div class="actions"></div>
+          </form>
+        </section>
+      </div>
     `;
 
-    (document.head || document.documentElement).appendChild(style);
-  }
+    shadow.getElementById("eyebrow").textContent = eyebrow;
+    shadow.getElementById("title").textContent = title;
+    shadow.getElementById("body").textContent = body;
+    const form = shadow.querySelector("form");
+    const reason = shadow.getElementById("reason");
 
-  function requestMainLockToken() {
-    const channelId = createMainLockChannelId();
-    const responseEventName = `${MAIN_LOCK_TOKEN_RESPONSE_PREFIX}${channelId}`;
-    const stateEventName = `${MAIN_LOCK_STATE_PREFIX}${channelId}`;
-    const onTokenResponse = (event) => {
-      const token = event.detail?.token;
-      if (typeof token === "string" && token) {
-        mainLockToken = token;
-        mainLockStateEvent = stateEventName;
-
-        // A late-established channel must still learn about a lock that was
-        // already engaged before the handshake completed.
-        dispatchMainLockState();
-      }
+    const close = () => {
+      host.remove();
+      document.documentElement.removeAttribute(OPEN_ATTRIBUTE);
+      cardOpen = false;
     };
 
-    try {
-      document.addEventListener(responseEventName, onTokenResponse, {
-        once: true,
-      });
-      document.dispatchEvent(
-        new CustomEvent(MAIN_LOCK_TOKEN_REQUEST_EVENT, {
-          detail: { responseEventName, stateEventName },
-        }),
-      );
-    } catch {
-      document.removeEventListener(responseEventName, onTokenResponse);
-    }
-  }
+    const buttons = actions.map(({ label, kind, submit = false, onClick }) => {
+      const button = document.createElement("button");
+      button.type = submit ? "submit" : "button";
+      button.className = kind;
+      button.textContent = label;
+      if (!submit) {
+        button.addEventListener("click", () => onClick({ close, buttons }));
+      }
+      return button;
+    });
+    shadow.querySelector(".actions").append(...buttons);
 
-  function createMainLockChannelId() {
-    const bytes = new Uint32Array(4);
-    try {
-      root.crypto.getRandomValues(bytes);
-      return Array.from(bytes, (value) => value.toString(36)).join("-");
-    } catch {
-      return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
-    }
-  }
-
-  function dispatchMainLockState() {
-    syncLockAttribute();
-
-    if (!mainLockToken || !mainLockStateEvent) {
-      return;
-    }
-
-    try {
-      document.dispatchEvent(
-        new CustomEvent(mainLockStateEvent, {
-          detail: { locked, token: mainLockToken },
-        }),
-      );
-    } catch {
-      // CustomEvent can be unavailable in very old embedded documents.
-    }
-  }
-
-  function isTopFrame() {
-    try {
-      return root.top === root;
-    } catch {
-      return false;
-    }
-  }
-
-  function isEditableTarget(target) {
-    if (!target || !(target instanceof Element)) {
-      return false;
-    }
-
-    return Boolean(
-      target.closest(
-        "input, textarea, select, [contenteditable='true'], [role='textbox']",
-      ),
-    );
-  }
-
-  function isDocumentLikeScroller(element) {
-    return (
-      element === document.documentElement ||
-      element === document.body ||
-      element === document.scrollingElement
-    );
-  }
-
-  function isScrollableElement(element) {
-    if (!(element instanceof Element) || isDocumentLikeScroller(element)) {
-      return false;
-    }
-
-    const style = root.getComputedStyle(element);
-    const canScrollY =
-      SCROLLABLE_OVERFLOW.test(style.overflowY) &&
-      element.scrollHeight > element.clientHeight + 1;
-    const canScrollX =
-      SCROLLABLE_OVERFLOW.test(style.overflowX) &&
-      element.scrollWidth > element.clientWidth + 1;
-
-    return canScrollY || canScrollX;
-  }
-
-  function getRootScrollPosition() {
-    const scrollingElement =
-      document.scrollingElement || document.documentElement;
-    return {
-      x: root.scrollX || scrollingElement.scrollLeft || 0,
-      y: root.scrollY || scrollingElement.scrollTop || 0,
-    };
-  }
-
-  function captureRootScroll() {
-    rootPosition = getRootScrollPosition();
-  }
-
-  function setRootScrollPosition() {
-    const current = getRootScrollPosition();
-    if (current.x === rootPosition.x && current.y === rootPosition.y) {
-      return;
-    }
-
-    if (typeof root.scrollTo === "function") {
-      root.scrollTo(rootPosition.x, rootPosition.y);
-      return;
-    }
-
-    const scrollingElement =
-      document.scrollingElement || document.documentElement;
-    scrollingElement.scrollLeft = rootPosition.x;
-    scrollingElement.scrollTop = rootPosition.y;
-  }
-
-  function isRecentNonScroller(element) {
-    const checkedAt = scrollCheckCache.get(element);
-    return (
-      typeof checkedAt === "number" &&
-      Date.now() - checkedAt < SCROLL_RECHECK_MS
-    );
-  }
-
-  // useCache=false keeps mutation-driven and periodic scans authoritative so a
-  // newly-scrollable container is still found as fast as without the cache.
-  function registerScrollContainer(element, useCache = true) {
-    if (!(element instanceof Element) || isDocumentLikeScroller(element)) {
-      return;
-    }
-
-    if (scrollContainers.has(element)) {
-      return;
-    }
-
-    if (useCache && isRecentNonScroller(element)) {
-      return;
-    }
-
-    if (!isScrollableElement(element)) {
-      scrollCheckCache.set(element, Date.now());
-      return;
-    }
-
-    if (!scrollPositions.has(element)) {
-      scrollPositions.set(element, {
-        left: element.scrollLeft,
-        top: element.scrollTop,
+    const submitAction = actions.find((action) => action.submit);
+    const submitButton = buttons[actions.indexOf(submitAction)];
+    if (reasonLabel) {
+      // a typed answer is harder to dismiss on autopilot than a button
+      shadow.querySelector(".reason").hidden = false;
+      shadow.querySelector("label").textContent = reasonLabel;
+      submitButton.disabled = true;
+      reason.addEventListener("input", () => {
+        submitButton.disabled = reason.value.trim().length < 3;
       });
     }
-
-    if (scrollContainers.has(element)) {
-      return;
-    }
-
-    scrollContainers.add(element);
-    element.addEventListener("scroll", restoreElementScroll, {
-      capture: true,
-      passive: true,
-    });
-  }
-
-  function unregisterScrollContainer(element) {
-    element.removeEventListener("scroll", restoreElementScroll, {
-      capture: true,
-    });
-    scrollContainers.delete(element);
-  }
-
-  function restoreElement(element) {
-    const position = scrollPositions.get(element);
-    if (!position) {
-      return;
-    }
-
-    if (element.scrollLeft !== position.left) {
-      element.scrollLeft = position.left;
-    }
-
-    if (element.scrollTop !== position.top) {
-      element.scrollTop = position.top;
-    }
-  }
-
-  function withRestoringScroll(callback) {
-    if (restoringScroll) {
-      return;
-    }
-
-    restoringScroll = true;
-    try {
-      callback();
-    } finally {
-      root.requestAnimationFrame(() => {
-        restoringScroll = false;
-      });
-    }
-  }
-
-  function restoreAllScrollPositions() {
-    if (!locked) {
-      return;
-    }
-
-    withRestoringScroll(() => {
-      setRootScrollPosition();
-
-      for (const element of Array.from(scrollContainers)) {
-        if (!element.isConnected) {
-          unregisterScrollContainer(element);
-          continue;
-        }
-
-        restoreElement(element);
-      }
-    });
-  }
-
-  function restoreElementScroll(event) {
-    if (!locked || restoringScroll) {
-      return;
-    }
-
-    const element = event.currentTarget;
-    if (!(element instanceof Element)) {
-      return;
-    }
-
-    withRestoringScroll(() => {
-      restoreElement(element);
-      setRootScrollPosition();
-    });
-  }
-
-  function captureEventScrollContainers(event) {
-    const path =
-      typeof event.composedPath === "function" ? event.composedPath() : [];
-
-    for (const item of path) {
-      if (item instanceof Element) {
-        registerScrollContainer(item);
-      }
-    }
-  }
-
-  function scanScrollContainers() {
-    if (!locked) {
-      return;
-    }
-
-    const rootElement = document.body || document.documentElement;
-    if (!rootElement) {
-      return;
-    }
-
-    let scanned = 0;
-    const walker = document.createTreeWalker(
-      rootElement,
-      NodeFilter.SHOW_ELEMENT,
-    );
-
-    registerScrollContainer(rootElement, false);
-
-    while (scanned < MAX_SCAN_COUNT) {
-      const node = walker.nextNode();
-      if (!node) {
-        break;
-      }
-
-      registerScrollContainer(node, false);
-      scanned += 1;
-    }
-  }
-
-  function scheduleContainerScan() {
-    if (!locked || scanTimer) {
-      return;
-    }
-
-    scanTimer = setTimeout(() => {
-      scanTimer = null;
-      scanScrollContainers();
-      pauseMediaOnShield();
-    }, 120);
-  }
-
-  function startContainerWatch() {
-    if (mutationObserver || !document.documentElement) {
-      return;
-    }
-
-    mutationObserver = new MutationObserver(scheduleContainerScan);
-    mutationObserver.observe(document.documentElement, {
-      childList: true,
-      subtree: true,
-    });
-
-    periodicScanTimer = setInterval(scanScrollContainers, 2000);
-  }
-
-  function stopContainerWatch() {
-    mutationObserver?.disconnect();
-    mutationObserver = null;
-
-    clearTimeout(scanTimer);
-    scanTimer = null;
-
-    clearInterval(periodicScanTimer);
-    periodicScanTimer = null;
-
-    for (const element of Array.from(scrollContainers)) {
-      unregisterScrollContainer(element);
-    }
-  }
-
-  function isExtensionOwnedNode(node) {
-    return (
-      node instanceof Element &&
-      (node.id === "anti-scroll-feed-placeholder" ||
-        node.id === "anti-scroll-shield" ||
-        node.id === "anti-scroll-style")
-    );
-  }
-
-  function scheduleSurfaceRefresh(records) {
-    if (!shieldMatch?.active || shieldMatch.type !== "feed") {
-      return;
-    }
-
-    for (const record of records) {
-      for (const node of record.addedNodes) {
-        if (node instanceof Element && !isExtensionOwnedNode(node)) {
-          pendingSurfaceRoots.add(node);
-        }
-      }
-    }
-
-    if (surfaceTimer) {
-      return;
-    }
-
-    surfaceTimer = setTimeout(() => {
-      surfaceTimer = null;
-      const addedRoots = Array.from(pendingSurfaceRoots);
-      pendingSurfaceRoots.clear();
-      refreshFeedTargets(addedRoots);
-    }, 120);
-  }
-
-  function startSurfaceWatch() {
-    if (surfaceObserver || !document.documentElement) {
-      return;
-    }
-
-    surfaceObserver = new MutationObserver(scheduleSurfaceRefresh);
-    surfaceObserver.observe(document.documentElement, {
-      childList: true,
-      subtree: true,
-    });
-  }
-
-  function stopSurfaceWatch() {
-    surfaceObserver?.disconnect();
-    surfaceObserver = null;
-    clearTimeout(surfaceTimer);
-    surfaceTimer = null;
-    pendingSurfaceRoots.clear();
-  }
-
-  function clearFeedTargets() {
-    for (const element of Array.from(surfaceTargets)) {
-      if (element instanceof Element) {
-        delete element.dataset.antiScrollFeedTarget;
-      }
-    }
-
-    surfaceTargets.clear();
-  }
-
-  function getFeedTargets() {
-    const selectors = FEED_SELECTORS[shieldMatch?.presetId] || [];
-    const targets = [];
-
-    for (const selector of selectors) {
-      let matches = [];
-
-      try {
-        matches = Array.from(document.querySelectorAll(selector));
-      } catch {
-        continue;
-      }
-
-      for (const element of matches) {
-        if (isFeedTarget(element)) {
-          targets.push(element);
-        }
-      }
-
-      if (targets.length >= 80) {
-        break;
-      }
-    }
-
-    return targets.slice(0, 80);
-  }
-
-  function isFeedTarget(element) {
-    return (
-      element instanceof HTMLElement &&
-      element.id !== "anti-scroll-feed-placeholder" &&
-      !element.closest("#anti-scroll-feed-placeholder")
-    );
-  }
-
-  function getFeedTargetsWithin(root) {
-    const selectors = FEED_SELECTORS[shieldMatch?.presetId] || [];
-    const targets = [];
-
-    for (const selector of selectors) {
-      try {
-        if (root.matches(selector) && isFeedTarget(root)) {
-          targets.push(root);
-        }
-        for (const element of root.querySelectorAll(selector)) {
-          if (isFeedTarget(element)) {
-            targets.push(element);
-          }
-        }
-      } catch {
-        continue;
-      }
-    }
-
-    return targets;
-  }
-
-  function stillMatchesFeedSelectors(element) {
-    const selectors = FEED_SELECTORS[shieldMatch?.presetId] || [];
-
-    for (const selector of selectors) {
-      try {
-        if (element.matches(selector)) {
-          return true;
-        }
-      } catch {
-        continue;
-      }
-    }
-
-    return false;
-  }
-
-  // Moved nodes always arrive as addedNodes of their new parent, so a targeted
-  // recheck here catches recycled targets that left feed context without
-  // falling back to a full page rescan. Unmark and remark happen inside one
-  // synchronous batch, so nothing flickers mid-frame.
-  function unmarkStaleTargets(root) {
-    for (const target of Array.from(surfaceTargets)) {
-      if (!root.contains(target) || stillMatchesFeedSelectors(target)) {
-        continue;
-      }
-
-      delete target.dataset.antiScrollFeedTarget;
-      surfaceTargets.delete(target);
-    }
-  }
-
-  function refreshFeedTargets(addedRoots) {
-    if (!shieldMatch?.active || shieldMatch.type !== "feed") {
-      return;
-    }
-
-    for (const target of Array.from(surfaceTargets)) {
-      if (!target.isConnected) {
-        surfaceTargets.delete(target);
-      }
-    }
-
-    for (const root of addedRoots) {
-      if (!root.isConnected) {
-        continue;
-      }
-
-      unmarkStaleTargets(root);
-
-      for (const target of getFeedTargetsWithin(root)) {
-        if (surfaceTargets.size >= 80) {
-          break;
-        }
-        target.dataset.antiScrollFeedTarget = "true";
-        surfaceTargets.add(target);
-      }
-    }
-
-    const targets = Array.from(surfaceTargets);
-    insertFeedPlaceholder(targets);
-    pauseMediaOnShield();
-  }
-
-  function targetInsertionParent(target) {
-    if (!target || !target.parentElement) {
-      return document.body || document.documentElement;
-    }
-
-    return target.parentElement;
-  }
-
-  function insertFeedPlaceholder(targets) {
-    if (!targets.length) {
-      document.getElementById("anti-scroll-feed-placeholder")?.remove();
-      return;
-    }
-
-    // Set insertion order follows selector list order, not the page, so pick
-    // whichever target comes first in the document for stable placement.
-    const firstTarget = targets.reduce((top, element) => {
-      if (!top) {
-        return element;
-      }
-
-      return element.compareDocumentPosition(top) &
-        Node.DOCUMENT_POSITION_PRECEDING
-        ? element
-        : top;
-    }, null);
-    const parent = targetInsertionParent(firstTarget);
-    let placeholder = document.getElementById("anti-scroll-feed-placeholder");
-
-    if (!placeholder) {
-      placeholder = document.createElement("div");
-      placeholder.id = "anti-scroll-feed-placeholder";
-      placeholder.setAttribute("role", "status");
-      placeholder.setAttribute("aria-live", "polite");
-    }
-
-    if (!placeholder.firstChild) {
-      const content = document.createElement("div");
-      const heading = document.createElement("strong");
-      const copy = document.createElement("p");
-
-      heading.textContent = "Feed blocked";
-      copy.textContent = "The rest of the page is still available.";
-      content.append(heading, copy);
-      placeholder.replaceChildren(content);
-    }
-
-    if (firstTarget && firstTarget.parentElement === parent) {
-      if (
-        placeholder.parentElement !== parent ||
-        placeholder.nextSibling !== firstTarget
-      ) {
-        parent.insertBefore(placeholder, firstTarget);
-      }
-      return;
-    }
-
-    if (
-      placeholder.parentElement !== parent ||
-      parent.firstChild !== placeholder
-    ) {
-      parent.prepend(placeholder);
-    }
-  }
-
-  function applyFeedSurfaceShield() {
-    if (!shieldMatch?.active || shieldMatch.type !== "feed" || !isTopFrame()) {
-      hideFeedSurfaceShield();
-      return;
-    }
-
-    ensureStyle();
-    hideFullPageShield();
-    document.documentElement.dataset.antiScrollFeedSurface = "true";
-    document.documentElement.dataset.antiScrollFeedPreset =
-      shieldMatch.presetId || "";
-
-    clearFeedTargets();
-    const targets = getFeedTargets();
-
-    for (const target of targets) {
-      target.dataset.antiScrollFeedTarget = "true";
-      surfaceTargets.add(target);
-    }
-
-    insertFeedPlaceholder(targets);
-    pauseMediaOnShield();
-    startSurfaceWatch();
-  }
-
-  function hideFeedSurfaceShield() {
-    if (document.documentElement) {
-      delete document.documentElement.dataset.antiScrollFeedSurface;
-      delete document.documentElement.dataset.antiScrollFeedPreset;
-    }
-
-    clearFeedTargets();
-    document.getElementById("anti-scroll-feed-placeholder")?.remove();
-    stopSurfaceWatch();
-  }
-
-  function reportAttempt() {
-    if (!activeMatch) {
-      return;
-    }
-
-    const now = Date.now();
-    if (now - lastAttemptAt < 1200) {
-      return;
-    }
-
-    lastAttemptAt = now;
-    try {
-      const result = api.runtime.sendMessage(
-        {
-          type: "anti-scroll-attempt",
-          presetId: activeMatch.presetId || null,
-          matchType: activeMatch.type || null,
-          host: activeMatch.host,
-          domain: activeMatch.domain,
-          label: activeMatch.label,
-        },
-        () => {},
-      );
-      if (result?.catch) {
-        result.catch(() => {});
-      }
-    } catch {
-      // Analytics should never interfere with enforcement.
-    }
-  }
-
-  function pauseMediaOnShield() {
-    if (!shieldMatch?.active) {
-      return;
-    }
-
-    const mediaElements = new Set();
-
-    if (shieldMatch.type === "feed") {
-      for (const target of Array.from(surfaceTargets)) {
-        if (!(target instanceof Element) || !target.isConnected) {
-          continue;
-        }
-
-        if (target.matches("video, audio")) {
-          mediaElements.add(target);
-        }
-
-        for (const element of target.querySelectorAll("video, audio")) {
-          mediaElements.add(element);
-        }
-      }
-    } else {
-      for (const element of document.querySelectorAll("video, audio")) {
-        mediaElements.add(element);
-      }
-    }
-
-    for (const element of mediaElements) {
-      try {
-        element.pause();
-        element.preload = "none";
-      } catch {
-        // Media elements can be controlled by site wrappers; best effort only.
-      }
-    }
-  }
-
-  function showFullPageShield() {
-    if (
-      !shieldMatch?.active ||
-      shieldMatch.type === "feed" ||
-      !document.documentElement
-    ) {
-      return;
-    }
-
-    ensureStyle();
-    hideFeedSurfaceShield();
-    document.documentElement.dataset.antiScrollShield = "true";
-
-    let shield = document.getElementById("anti-scroll-shield");
-    if (!shield) {
-      shield = document.createElement("div");
-      shield.id = "anti-scroll-shield";
-      shield.setAttribute("role", "status");
-      shield.setAttribute("aria-live", "polite");
-      document.documentElement.appendChild(shield);
-    }
-
-    const title = shieldMatch.type === "all" ? "Page blocked" : "Site blocked";
-    const detail = "Turn Anti Scroll off to use this page.";
-    const content = document.createElement("div");
-    const heading = document.createElement("strong");
-    const copy = document.createElement("p");
-
-    heading.textContent = title;
-    copy.textContent = detail;
-    content.append(heading, copy);
-    shield.replaceChildren(content);
-    pauseMediaOnShield();
-  }
-
-  function hideFullPageShield() {
-    if (document.documentElement) {
-      delete document.documentElement.dataset.antiScrollShield;
-    }
-
-    document.getElementById("anti-scroll-shield")?.remove();
-  }
-
-  function hideShield() {
-    hideFullPageShield();
-    hideFeedSurfaceShield();
-    shieldMatch = null;
-  }
-
-  function updateShield(match) {
-    if (!isTopFrame() || !match?.active) {
-      hideShield();
-      return;
-    }
-
-    shieldMatch = match;
-
-    if (shieldMatch.type === "feed") {
-      applyFeedSurfaceShield();
-      return;
-    }
-
-    showFullPageShield();
-  }
-
-  function getCandidateUrls() {
-    const urls = [location.href];
-
-    if (!isTopFrame() && document.referrer) {
-      urls.push(document.referrer);
-    }
-
-    try {
-      if (root.top && root.top !== root && root.top.location?.href) {
-        urls.push(root.top.location.href);
-      }
-    } catch {
-      // Cross-origin frames cannot expose their top document URL.
-    }
-
-    return Array.from(new Set(urls));
-  }
-
-  function resolveCurrentMatch() {
-    const matches = getCandidateUrls().map((url) =>
-      config.matchShield(url, settings),
-    );
-    return matches.find((match) => match.active) || matches[0];
-  }
-
-  function syncLockAttribute() {
-    if (!document.documentElement) {
-      return;
-    }
-
-    if (locked && settings.lockPage) {
-      document.documentElement.dataset.antiScrollLocked = "true";
-      return;
-    }
-
-    delete document.documentElement.dataset.antiScrollLocked;
-  }
-
-  function enableLock() {
-    if (locked) {
-      syncLockAttribute();
-      dispatchMainLockState();
-      return;
-    }
-
-    ensureStyle();
-    captureRootScroll();
-    locked = true;
-    syncLockAttribute();
-    attachLockListeners();
-    dispatchMainLockState();
-    scanScrollContainers();
-    startContainerWatch();
-  }
-
-  function disableLock() {
-    if (locked) {
-      releaseLockOnly();
-    }
-  }
-
-  function releaseLockOnly() {
-    if (!locked) {
-      return;
-    }
-
-    locked = false;
-    syncLockAttribute();
-    detachLockListeners();
-    dispatchMainLockState();
-    stopContainerWatch();
-  }
-
-  function applyState() {
-    const match = resolveCurrentMatch();
-    activeMatch = match.active ? match : null;
-
-    if (activeMatch) {
-      if (activeMatch.type === "feed") {
-        releaseLockOnly();
-      } else {
-        enableLock();
-      }
-      updateShield(activeMatch);
-    } else {
-      updateShield(null);
-      disableLock();
-    }
-
-    scheduleTimerRefresh(match);
-  }
-
-  function scheduleTimerRefresh(match = null) {
-    clearTimeout(activeUntilTimer);
-    activeUntilTimer = null;
-
-    const refreshTimes = [];
-
-    if (settings.activeUntil && settings.activeUntil > Date.now()) {
-      refreshTimes.push(settings.activeUntil);
-    }
-
-    if (match?.pausedUntil && match.pausedUntil > Date.now()) {
-      refreshTimes.push(match.pausedUntil);
-    }
-
-    if (!refreshTimes.length) {
-      return;
-    }
-
-    const delay = Math.min(...refreshTimes) - Date.now();
-
-    activeUntilTimer = setTimeout(
-      applyState,
-      Math.min(delay + 250, 2147483647),
-    );
-  }
-
-  function shouldAllowEvent(event) {
-    if (!locked || !activeMatch) {
-      return true;
-    }
-
-    if (settings.allowEditableFields && isEditableTarget(event.target)) {
-      return true;
-    }
-
-    if (event.type === "keydown") {
-      return (
-        event.ctrlKey ||
-        event.metaKey ||
-        event.altKey ||
-        !SCROLL_KEYS.has(event.key)
-      );
-    }
-
-    if (event.type === "mousedown" || event.type === "auxclick") {
-      return event.button !== 1;
-    }
-
-    if (event.type === "pointermove") {
-      if (!pointerStart || event.pointerType === "mouse") {
-        return true;
-      }
-
-      const distance =
-        Math.abs(event.clientX - pointerStart.x) +
-        Math.abs(event.clientY - pointerStart.y);
-      return distance < 4;
-    }
-
-    return false;
-  }
-
-  function blockEvent(event) {
-    if (shouldAllowEvent(event)) {
-      return;
-    }
-
-    captureEventScrollContainers(event);
-
-    if (event.cancelable) {
+    form.addEventListener("submit", (event) => {
       event.preventDefault();
-    }
+      if (submitAction && !submitButton.disabled) {
+        submitAction.onClick({ close, buttons });
+      }
+    });
 
-    event.stopImmediatePropagation();
-    restoreAllScrollPositions();
-    reportAttempt();
+    document.documentElement.setAttribute(OPEN_ATTRIBUTE, "");
+    document.documentElement.append(host);
+    (reasonLabel ? reason : buttons[0]).focus();
+    return { close };
   }
 
-  function onPointerDown(event) {
-    pointerStart = {
-      x: event.clientX,
-      y: event.clientY,
-      pointerId: event.pointerId,
+  function disableAll(buttons) {
+    for (const button of buttons) {
+      button.disabled = true;
+    }
+  }
+
+  function showCheckin(level, minutes) {
+    async function answer(outcome, { close, buttons }) {
+      disableAll(buttons);
+      const reply = await send({ type: "checkpoint-resolve", outcome });
+      if (outcome === "continue" || !reply) {
+        close();
+        setGrey((reply?.level ?? 0) >= 2);
+      }
+    }
+
+    const [title, text] =
+      level >= 2
+        ? [
+            "Still here?",
+            () =>
+              `That's about ${minutes} min. To keep going, say what you're still after. The page fades to grey from here.`,
+          ]
+        : CHECKIN_TEXT[Math.floor(Math.random() * CHECKIN_TEXT.length)];
+
+    openCard({
+      eyebrow: `Check-in · ${minutes} min`,
+      title,
+      body: text(minutes),
+      reasonLabel: level >= 2 ? "What are you still looking for?" : null,
+      actions: [
+        { label: "I'm done", kind: "primary", onClick: (card) => answer("leave", card) },
+        { label: "Keep going", kind: "quiet", submit: true, onClick: (card) => answer("continue", card) },
+      ],
+    });
+  }
+
+  function lockText(expired, intent) {
+    if (expired) {
+      return {
+        eyebrow: "Time's up",
+        title: "That's the time you set.",
+        body: intent
+          ? `You came for “${intent}”. Did you get it? The feed is paused again.`
+          : "The feed is paused again.",
+        stay: "Stay here",
+        pass: "Take another pass",
+      };
+    }
+    if (lock === "feed") {
+      return {
+        eyebrow: "Feed paused",
+        title: "The feed's on hold.",
+        body: "Everything else here still works. Scrolling the feed takes a pass.",
+        stay: "Stay here",
+        pass: "Take a pass",
+      };
+    }
+    return {
+      eyebrow: "One at a time",
+      title: "That's the one you opened.",
+      body: "Watch it as long as you like. Scrolling on to the next one goes through the gate first.",
+      stay: "Stay on this one",
+      pass: "Scroll anyway",
     };
   }
 
-  function onPointerUp(event) {
-    if (!pointerStart || pointerStart.pointerId === event.pointerId) {
-      pointerStart = null;
-    }
-  }
-
-  function notifyLocationChange() {
-    if (lastSeenHref === location.href) {
-      return;
+  function showLockCard({ expired = false, intent = "" } = {}) {
+    async function choose(choice, { close, buttons }) {
+      disableAll(buttons);
+      await send({ type: "lock-choice", choice });
+      close();
     }
 
-    lastSeenHref = location.href;
-    captureRootScroll();
-    applyState();
-  }
-
-  // Same-document navigations are covered by the navigation API listener
-  // below, the background webNavigation message ("anti-scroll-location-
-  // change"), popstate/hashchange, and the href poll as a final catch-all.
-  // Wrapping history.pushState here would only intercept isolated-world
-  // callers, never the page itself, so it is deliberately not done.
-
-  function attachLockListeners() {
-    if (lockListenersAttached) {
-      return;
-    }
-
-    lockListenersAttached = true;
-    root.addEventListener("wheel", blockEvent, {
-      capture: true,
-      passive: false,
-    });
-    root.addEventListener("mousewheel", blockEvent, {
-      capture: true,
-      passive: false,
-    });
-    root.addEventListener("DOMMouseScroll", blockEvent, {
-      capture: true,
-      passive: false,
-    });
-    root.addEventListener("touchmove", blockEvent, {
-      capture: true,
-      passive: false,
-    });
-    root.addEventListener("keydown", blockEvent, { capture: true });
-    root.addEventListener("mousedown", blockEvent, {
-      capture: true,
-      passive: false,
-    });
-    root.addEventListener("auxclick", blockEvent, {
-      capture: true,
-      passive: false,
-    });
-    root.addEventListener("pointerdown", onPointerDown, {
-      capture: true,
-      passive: true,
-    });
-    root.addEventListener("pointermove", blockEvent, {
-      capture: true,
-      passive: false,
-    });
-    root.addEventListener("pointerup", onPointerUp, {
-      capture: true,
-      passive: true,
-    });
-    root.addEventListener("pointercancel", onPointerUp, {
-      capture: true,
-      passive: true,
-    });
-    root.addEventListener("scroll", restoreAllScrollPositions, {
-      capture: true,
-      passive: true,
-    });
-    document.addEventListener("scroll", restoreAllScrollPositions, {
-      capture: true,
-      passive: true,
+    const text = lockText(expired, intent);
+    openCard({
+      eyebrow: text.eyebrow,
+      title: text.title,
+      body: text.body,
+      actions: [
+        { label: "Leave", kind: "primary", onClick: (card) => choose("leave", card) },
+        { label: text.stay, kind: "quiet", onClick: ({ close }) => close() },
+        { label: text.pass, kind: "quiet", onClick: (card) => choose("gate", card) },
+      ],
     });
   }
 
-  function detachLockListeners() {
-    if (!lockListenersAttached) {
-      return;
+  const markActive = () => {
+    lastActivityAt = Date.now();
+  };
+  // only input that scrolls on its own counts, so typing a message or
+  // clicking a button that moves the page doesn't trip the freeze
+  const markInput = (event) => {
+    const scrolls =
+      event.type === "keydown"
+        ? PAGE_KEYS.has(event.key) && !isEditable(event.target)
+        : event.type !== "pointerdown" || event.target === document.documentElement;
+    if (scrolls) {
+      lastInputAt = Date.now();
     }
-
-    lockListenersAttached = false;
-    pointerStart = null;
-    root.removeEventListener("wheel", blockEvent, { capture: true });
-    root.removeEventListener("mousewheel", blockEvent, { capture: true });
-    root.removeEventListener("DOMMouseScroll", blockEvent, { capture: true });
-    root.removeEventListener("touchmove", blockEvent, { capture: true });
-    root.removeEventListener("keydown", blockEvent, { capture: true });
-    root.removeEventListener("mousedown", blockEvent, { capture: true });
-    root.removeEventListener("auxclick", blockEvent, { capture: true });
-    root.removeEventListener("pointerdown", onPointerDown, { capture: true });
-    root.removeEventListener("pointermove", blockEvent, { capture: true });
-    root.removeEventListener("pointerup", onPointerUp, { capture: true });
-    root.removeEventListener("pointercancel", onPointerUp, { capture: true });
-    root.removeEventListener("scroll", restoreAllScrollPositions, {
-      capture: true,
-    });
-    document.removeEventListener("scroll", restoreAllScrollPositions, {
-      capture: true,
-    });
+  };
+  for (const type of ["wheel", "touchmove", "keydown", "pointerdown"]) {
+    root.addEventListener(type, markInput, { capture: true, passive: true });
   }
-
-  if (root.navigation?.addEventListener) {
-    root.navigation.addEventListener("navigate", () => {
-      queueMicrotask(notifyLocationChange);
-    });
+  for (const type of ["wheel", "touchmove", "scroll"]) {
+    root.addEventListener(type, markActive, { capture: true, passive: true });
   }
-
-  root.setInterval(notifyLocationChange, 500);
-  root.addEventListener("popstate", notifyLocationChange);
-  root.addEventListener("hashchange", notifyLocationChange);
-
-  // A bfcache restore can land with expired settings or a browser-restored
-  // scroll offset, so re-pin the captured position and re-evaluate state.
-  root.addEventListener("pageshow", (event) => {
-    if (!event.persisted) {
-      return;
+  root.addEventListener("keydown", (event) => {
+    if (SCROLL_KEYS.has(event.key)) {
+      markActive();
     }
-
-    if (locked) {
-      captureRootScroll();
+  }, { capture: true, passive: true });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden" && unreportedMs > 0) {
+      void report();
     }
-
-    applyState();
   });
+  setInterval(tick, TICK_MS);
 
-  api.storage.onChanged.addListener((changes, areaName) => {
-    if (areaName !== "sync" || !changes[config.SETTINGS_KEY]) {
-      return;
-    }
-
-    settings = config.sanitizeSettings(changes[config.SETTINGS_KEY].newValue);
-    applyState();
-  });
-
+  // a pass ran out while this page was open, so freeze the feed right here
   api.runtime.onMessage.addListener((message, sender, sendResponse) => {
-    if (!message || typeof message !== "object") {
+    if (message?.type !== "pass-ended") {
       return false;
     }
-
-    if (message.type === "anti-scroll-current-state") {
-      sendResponse({
-        ok: true,
-        match: resolveCurrentMatch(),
-        locked,
-      });
-      return false;
-    }
-
-    if (message.type === "anti-scroll-location-change") {
-      notifyLocationChange();
-      return false;
-    }
-
-    return false;
+    void report().then(() => {
+      if (lock) {
+        showLockCard({ expired: true, intent: String(message.intent ?? "") });
+      }
+      sendResponse({ frozen: Boolean(lock) });
+    });
+    return true;
   });
 
-  requestMainLockToken();
-
-  // One delayed retry covers injection-order edges where the main-world page
-  // lock missed the first request. Duplicate requests are safe: page-lock
-  // ignores anything after its channel is claimed.
-  root.setTimeout(() => {
-    if (!mainLockToken) {
-      requestMainLockToken();
-    }
-  }, 300);
-
-  storageGet(api.storage.sync, {
-    [config.SETTINGS_KEY]: config.DEFAULT_SETTINGS,
-  }).then((stored) => {
-    settings = config.sanitizeSettings(stored[config.SETTINGS_KEY]);
-    applyState();
-  });
+  // learns whether this page is a single short, and picks up a check-in that
+  // was still waiting when the page reloaded
+  void report();
 })(globalThis);

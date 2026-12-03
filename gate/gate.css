@@ -1,0 +1,276 @@
+body {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 48px 24px;
+}
+
+/* a faint ember glow behind the orb, the only colour on the page */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background: radial-gradient(
+    circle at 50% 30%,
+    color-mix(in srgb, var(--ember) 9%, transparent),
+    transparent 46%
+  );
+  pointer-events: none;
+}
+
+.threshold {
+  width: min(480px, 100%);
+  display: grid;
+  justify-items: center;
+  gap: 36px;
+  text-align: center;
+}
+
+/* breathing orb + countdown ring */
+
+.orb-wrap {
+  position: relative;
+  width: 156px;
+  height: 156px;
+  display: grid;
+  place-items: center;
+  transition: width 900ms var(--ease), height 900ms var(--ease);
+}
+
+.ring {
+  position: absolute;
+  inset: 0;
+  transform: rotate(-90deg);
+}
+
+.ring circle {
+  fill: none;
+  stroke-width: 1.5;
+}
+
+.ring-track {
+  stroke: var(--hair);
+}
+
+.ring-progress {
+  stroke: var(--ember);
+  stroke-linecap: round;
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  transition: stroke-dashoffset 1s linear, opacity 600ms;
+}
+
+.orb {
+  position: absolute;
+  inset: 15%;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 34% 30%, color-mix(in srgb, var(--paper-raised) 85%, transparent), transparent 55%),
+    radial-gradient(circle at 50% 60%, var(--ember-wash), color-mix(in srgb, var(--ember) 55%, var(--ember-wash)));
+  box-shadow:
+    inset 0 -10px 24px color-mix(in srgb, var(--ember) 30%, transparent),
+    0 18px 40px -18px color-mix(in srgb, var(--ember) 70%, transparent);
+  transform: scale(0.82);
+  transition: transform 900ms var(--ease), opacity 600ms;
+}
+
+[data-phase="breathing"] .orb {
+  animation: breathe 8s ease-in-out infinite;
+}
+
+@keyframes breathe {
+  0%,
+  100% {
+    transform: scale(0.66);
+  }
+  50% {
+    transform: scale(1);
+  }
+}
+
+[data-phase="ready"] .orb-wrap {
+  width: 72px;
+  height: 72px;
+}
+
+[data-phase="ready"] .orb {
+  transform: scale(0.7);
+}
+
+[data-phase="ready"] .ring-progress {
+  opacity: 0;
+}
+
+[data-phase="rest"] .orb {
+  transform: scale(0.6);
+  opacity: 0.85;
+}
+
+[data-phase="rest"] .ring-progress {
+  opacity: 0;
+}
+
+/* copy */
+
+.copy {
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+  width: 100%;
+}
+
+.copy h1 {
+  font-size: clamp(34px, 6vw, 46px);
+}
+
+.cue {
+  min-height: 1.4em;
+  font: italic 380 22px/1.3 var(--serif);
+  font-variation-settings: "SOFT" 100, "WONK" 1;
+  color: var(--ember);
+  transition: opacity 500ms;
+}
+
+.wait,
+.lede {
+  max-width: 34ch;
+  color: var(--ink-soft);
+  font-size: 16px;
+}
+
+.wait {
+  font-variant-numeric: tabular-nums;
+}
+
+.clock {
+  font: 300 64px/1 var(--serif);
+  font-variation-settings: "opsz" 144, "SOFT" 50;
+  letter-spacing: -0.03em;
+  color: var(--ember);
+  font-variant-numeric: lining-nums;
+}
+
+/* the question */
+
+.intent-form {
+  display: grid;
+  gap: 22px;
+  width: 100%;
+  margin-top: 10px;
+}
+
+.intent-form > * {
+  animation: rise 700ms var(--ease) both;
+}
+
+.intent-form > :nth-child(2) {
+  animation-delay: 90ms;
+}
+
+.intent-form > :nth-child(3) {
+  animation-delay: 180ms;
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+
+.question {
+  font: 420 24px/1.2 var(--serif);
+  font-variation-settings: "SOFT" 100;
+}
+
+.intent {
+  width: 100%;
+  padding: 6px 2px 10px;
+  border: 0;
+  border-bottom: 1.5px solid var(--hair);
+  border-radius: 0;
+  background: transparent;
+  font: italic 380 22px/1.3 var(--serif);
+  text-align: center;
+  transition: border-color 200ms;
+}
+
+.intent::placeholder {
+  color: color-mix(in srgb, var(--ink-soft) 60%, transparent);
+}
+
+.intent:focus {
+  outline: none;
+  border-bottom-color: var(--ember);
+}
+
+.segmented {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.segments {
+  display: inline-flex;
+  padding: 4px;
+  border: 1px solid var(--hair);
+  border-radius: 999px;
+  background: var(--paper-raised);
+}
+
+.segments label {
+  position: relative;
+  padding: 7px 16px;
+  border-radius: 999px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-soft);
+  cursor: pointer;
+  transition: background 200ms, color 200ms;
+}
+
+.segments input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.segments label:has(input:checked) {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.segments label:has(input:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* actions */
+
+.actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  margin-top: 14px;
+}
+
+.actions .button-ink {
+  min-width: 160px;
+  font-size: 16px;
+}
+
+.tally {
+  font-size: 13px;
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.tally strong {
+  font: 600 15px var(--serif);
+  color: var(--ink);
+}
