@@ -4,7 +4,7 @@ Use this checklist when a supported site changes markup or a new feed surface ne
 
 ## Review log
 
-### 2026-08-22 — selector freshness review
+### 2026-08-22: selector freshness review
 
 Verified every preset against live evidence (fetched same day): the irbis-sh/no-doomscroll filter
 lists (updated every 12 hours, covers X, YouTube, TikTok, Instagram, Reddit, Bluesky, LinkedIn,
@@ -39,20 +39,10 @@ Facebook issue tracker, and 2026 scraping guides for X/TikTok testid stability.
 
 ## 2. Update source selectors
 
-- Edit `src/constants.js` only for shared selector and route changes.
-- Add host coverage to `PRESETS` when a new site belongs in the supported list, then run `node scripts/generate-manifests.js`.
-- Add or adjust the matching cases in `scripts/smoke-test.js` for URL-level behavior.
-- Rebuild the generated target folders with `pnpm build`.
+- Add a site to `PRESETS` only when it belongs in the supported list. Anything else works as a custom domain.
+- Add or adjust URL cases in `scripts/smoke-test.js` for any route change. `pnpm verify` fails if a preset has no shielded feed route there.
 
-## 3. Validate safely
-
-Run the full verification suite before opening a PR.
-
-```sh
-pnpm verify
-```
-
-## 4. Manual browser check
+## 3. Manual browser check
 
 - Load the extension locally for the affected browser.
 - Enable the relevant preset or custom domain.
@@ -60,6 +50,6 @@ pnpm verify
 - Visit a normal route on the same site and confirm ordinary reading, navigation, and messaging still work.
 - If the change touches Shorts/Reels/video surfaces, confirm unrelated media on normal pages is not paused or hidden.
 
-## 5. Document the change
+## 4. Document the change
 
 Include the affected site, tested URLs, browser, and verification command output in the PR description. Note any selectors that are intentionally broad and why they are safe.
