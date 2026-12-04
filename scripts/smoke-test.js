@@ -370,6 +370,17 @@ for (const [url, expected, marker, settings = baseSettings] of shieldCases) {
   }
 }
 
+// every preset needs at least one shielded feed route, so a new preset can't ship untested
+for (const preset of config.PRESETS) {
+  const covered = feedCases.some(
+    ([url, expected, settings = baseSettings]) =>
+      expected && config.matchUrl(url, settings).presetId === preset.id,
+  );
+  if (!covered) {
+    throw new Error(`preset ${preset.id} has no shielded route in feedCases`);
+  }
+}
+
 for (const [url, expected] of securityPathCases) {
   const match = config.matchUrl(url, baseSettings);
   if ((match.reason === "messaging-page") !== expected) {
