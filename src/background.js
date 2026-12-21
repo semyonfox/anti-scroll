@@ -119,14 +119,29 @@ if (!globalThis.AntiScrollConfig && typeof importScripts === "function") {
     );
   }
 
+  // grants follow what the user picked, not whether blocking is on right now.
+  // revoking custom domains on Off or timer expiry would leave them unblocked
+  // after the next Start timer or Selected click, which never asks again
+  function wantedOptionalOrigins(settings) {
+    const origins = settings.customDomains.flatMap(config.getDomainMatchPatterns);
+    if (settings.mode === config.MODES.ALL) {
+      origins.push(...config.ALL_SITE_MATCH_PATTERNS);
+    }
+    return origins;
+  }
+
   async function removeNoLongerNeededPermissions(
     previousSettings,
     nextSettings,
   ) {
-    const nextOrigins = new Set(dynamicMatches(nextSettings));
-    const removedOrigins = dynamicMatches(previousSettings).filter(
-      (origin) => !nextOrigins.has(origin),
-    );
+    // required preset hosts can't be removed and would fail the whole batch
+    const keep = new Set([
+      ...wantedOptionalOrigins(nextSettings),
+      ...(api.runtime.getManifest?.()?.host_permissions || []),
+    ]);
+    const removedOrigins = Array.from(
+      new Set(wantedOptionalOrigins(previousSettings)),
+    ).filter((origin) => !keep.has(origin));
 
     if (!removedOrigins.length) {
       return false;
@@ -627,10 +642,11 @@ if (!globalThis.AntiScrollConfig && typeof importScripts === "function") {
       return;
     }
 
+    // most tabs have no content script, so a rejection here is expected
     api.tabs?.sendMessage?.(details.tabId, {
       type: "anti-scroll-location-change",
       url: details.url,
-    });
+    })?.catch?.(() => {});
   });
 
   api.runtime.onMessage.addListener((message, sender, sendResponse) => {
