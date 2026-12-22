@@ -440,6 +440,8 @@
     const pausedUntil = currentPausedUntil();
     const canPause =
       canUseCurrentHost() &&
+      // sanitizeSettings drops pause keys it can't normalise, such as [::1]
+      config.normalizeDomainInput(currentHost()) === currentHost() &&
       state.settings.mode !== config.MODES.DISABLED &&
       (state.settings.mode === config.MODES.ALL || isCurrentSelected());
 
@@ -752,13 +754,14 @@
       return;
     }
 
+    // a preset host toggles its preset, never becomes a full-page custom domain
     const preset = currentPreset();
-    if (preset && state.settings.presets[preset.id] !== false) {
+    if (preset) {
       await saveSettings({
         ...state.settings,
         presets: {
           ...state.settings.presets,
-          [preset.id]: false,
+          [preset.id]: state.settings.presets[preset.id] === false,
         },
       });
       return;

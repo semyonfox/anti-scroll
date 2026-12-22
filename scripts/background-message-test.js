@@ -494,6 +494,23 @@ function setSettings(settings) {
     );
   }
 
+  permissionRemovals = [];
+  const offMarker = storage.local[config.REGISTRATION_STATUS_KEY];
+  setSettings({
+    ...config.DEFAULT_SETTINGS,
+    mode: config.MODES.DISABLED,
+    customDomains: ["retain.example"],
+  });
+  await waitFor(
+    () => storage.local[config.REGISTRATION_STATUS_KEY] !== offMarker,
+    "the off reconciliation with a custom domain",
+  );
+  if (permissionRemovals.length) {
+    throw new Error(
+      `expected turning off to keep custom-domain grants, got ${JSON.stringify(permissionRemovals)}`,
+    );
+  }
+
   const failIdleMarker = storage.local[config.REGISTRATION_STATUS_KEY];
   setSettings({ ...config.DEFAULT_SETTINGS, mode: config.MODES.DISABLED });
   await waitFor(

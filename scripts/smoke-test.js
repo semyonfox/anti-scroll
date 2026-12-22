@@ -144,6 +144,11 @@ if (
     `parseDomainList should split, normalize and drop junk, got ${JSON.stringify(parsedDomains)}`,
   );
 }
+for (const [input, expected] of [["mobile.de", "mobile.de"], ["m.me", "m.me"], ["www.mobile.de", "mobile.de"], ["m.youtube.com", "youtube.com"], [".com", ""]]) {
+  if (config.normalizeDomainInput(input) !== expected) {
+    throw new Error(`expected ${input} to normalize to ${expected}, got ${config.normalizeDomainInput(input)}`);
+  }
+}
 const deduped = config.uniqueDomains([
   "X.com",
   "x.com",
@@ -243,6 +248,10 @@ const feedCases = [
   ["https://www.reddit.com/", true],
   ["https://www.reddit.com/r/all/", true],
   ["https://www.reddit.com/r/webdev/comments/abc/post/", false],
+  ["https://www.reddit.com/r/all/new", true],
+  ["https://www.reddit.com/r/funny/rising/", true],
+  ["https://www.reddit.com/u/spez", true],
+  ["https://www.reddit.com/r/webdev/wiki/index", false],
   ["https://www.youtube.com/", true],
   ["https://www.youtube.com/shorts/abc123", true],
   ["https://m.youtube.com/shorts/abc123", true],

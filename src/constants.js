@@ -268,7 +268,8 @@
       .trim()
       .toLowerCase()
       .replace(/\.$/, "")
-      .replace(/^(www|m|mobile)\./, "");
+      // keep the label when it is the registrable name itself, e.g. mobile.de or m.me
+      .replace(/^(www|m|mobile)\.(?=[^.]+\.)/, "");
   }
 
   function normalizeDomainInput(value) {
@@ -288,7 +289,11 @@
     }
 
     candidate = normalizeHost(candidate.replace(/^\*\./, ""));
-    if (!/^[a-z0-9.-]+$/.test(candidate) || candidate.includes("..")) {
+    if (
+      !/^[a-z0-9.-]+$/.test(candidate) ||
+      candidate.includes("..") ||
+      candidate.startsWith(".")
+    ) {
       return "";
     }
 
@@ -530,10 +535,10 @@
       case "reddit":
         return (
           path === "/" ||
-          /^\/(best|hot|new|top|controversial)$/.test(path) ||
-          /^\/r\/(all|popular)$/.test(path) ||
-          (/^\/r\/[^/]+$/.test(path) && !path.includes("/comments/")) ||
-          /^\/user\/[^/]+$/.test(path)
+          /^\/(best|hot|new|top|rising|controversial)$/.test(path) ||
+          // sort tabs are one click from a shielded feed
+          /^\/r\/[^/]+(\/(best|hot|new|top|rising|controversial))?$/.test(path) ||
+          /^\/(user|u)\/[^/]+$/.test(path)
         );
 
       case "youtube":

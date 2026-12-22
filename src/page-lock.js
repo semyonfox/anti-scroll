@@ -1,6 +1,12 @@
 (function installAntiScrollPageLock(root) {
   "use strict";
 
+  // a static and a dynamic registration can both inject this file
+  if (root.__antiScrollPageLockInstalled) {
+    return;
+  }
+  root.__antiScrollPageLockInstalled = true;
+
   const REQUEST_EVENT_NAME = "anti-scroll-main-lock-token-request";
   const RESPONSE_EVENT_PREFIX = "anti-scroll-main-lock-token-response:";
   const STATE_EVENT_PREFIX = "anti-scroll-main-lock-state:";

@@ -4,9 +4,12 @@
   const config = root.AntiScrollConfig;
   const api = config.getApi();
 
-  if (!api?.storage || !api?.runtime) {
+  // static preset scripts and dynamic all-sites or custom-domain scripts can
+  // both match one frame, and a second copy would double every listener
+  if (!api?.storage || !api?.runtime || root.__antiScrollContentStarted) {
     return;
   }
+  root.__antiScrollContentStarted = true;
 
   const MAIN_LOCK_TOKEN_REQUEST_EVENT = "anti-scroll-main-lock-token-request";
   const MAIN_LOCK_TOKEN_RESPONSE_PREFIX =
@@ -75,6 +78,18 @@
             display: none !important;
             visibility: hidden !important;
             pointer-events: none !important;
+          }
+        `);
+      }
+    }
+
+    // entry-points mode also needs live css, or links rendered after the
+    // last scan and past the 80-target cap stay visible
+    for (const [presetId, selectors] of Object.entries(config.ENTRY_POINT_SELECTORS)) {
+      for (const selector of selectors) {
+        rules.push(`
+          :root[data-anti-scroll-feed-surface="true"][data-anti-scroll-feed-preset="${presetId}"][data-anti-scroll-entry-points="true"] ${selector} {
+            display: none !important;
           }
         `);
       }
@@ -1035,7 +1050,9 @@
     activeMatch = match.active ? match : null;
 
     if (activeMatch) {
-      if (isSurfaceShield(activeMatch)) {
+      // only the top frame shows a shield, so locking a subframe would break
+      // an embed with nothing on screen to explain it
+      if (isSurfaceShield(activeMatch) || !isTopFrame()) {
         releaseLockOnly();
       } else {
         enableLock();
@@ -1248,6 +1265,14 @@
   } else {
     root.setInterval(notifyLocationChange, 2000);
   }
+
+  // timers stall while the machine sleeps, so re-check schedules and pauses
+  // when the tab comes back
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") {
+      applyState();
+    }
+  });
 
   root.addEventListener("popstate", notifyLocationChange);
   root.addEventListener("hashchange", notifyLocationChange);
