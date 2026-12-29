@@ -42,7 +42,7 @@ request. There are no per-browser branches.
 - Uses HTTPS-only static access for presets; custom domains and all-sites mode request optional HTTP/HTTPS access when enabled.
 - Lets you pause the current selected site for 15 minutes without turning the extension off.
 - Hides the feed area on known feed routes such as X home, Instagram/Reels, YouTube Shorts, TikTok, Reddit feeds, LinkedIn feed, Facebook watch/feed, and Threads.
-- Includes additional opt-in feed presets for Bluesky, Twitch, Substack, GitHub, and Hacker News.
+- Covers Bluesky from the start, with opt-in presets for Twitch, Substack, GitHub, and Hacker News.
 - Hides common feed entry points and recommendation surfaces such as Shorts/Reels links, suggested sidebars, recent posts, and end-screen recommendations where selectors are known.
 - Leaves normal scrolling alone on pages that are not shielded.
 - Uses narrow feed selectors and fails open if a page changes, instead of hiding the whole page by accident.
