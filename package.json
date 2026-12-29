@@ -1,6 +1,7 @@
 {
   "name": "anti-scroll",
   "private": true,
+  "license": "MIT",
   "scripts": {
     "build": "node scripts/build-extension.js all",
     "verify": "node scripts/verify.js",

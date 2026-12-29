@@ -108,3 +108,7 @@ The badge shows SCH during a window and the popup shows whether a window is
 active, overridden by Off, or when the next boundary occurs. Overnight windows
 belong to their start day. Browser alarms update the badge at boundaries and
 open pages refresh their shields without needing a reload.
+
+## Licence
+
+MIT. See [LICENSE](LICENSE).

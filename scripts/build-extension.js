@@ -19,7 +19,9 @@ for (const browser of target === "all" ? targets : [target]) {
   for (const folder of ["src", "popup"]) {
     fs.cpSync(path.join(root, folder), path.join(outDir, folder), { recursive: true });
   }
-  fs.copyFileSync(path.join(root, "README.md"), path.join(outDir, "README.md"));
+  for (const file of ["README.md", "LICENSE"]) {
+    fs.copyFileSync(path.join(root, file), path.join(outDir, file));
+  }
   fs.copyFileSync(path.join(root, `manifest.${browser}.json`), path.join(outDir, "manifest.json"));
   console.log(`Built ${browser} extension at ${outDir}`);
 }
