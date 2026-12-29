@@ -16,7 +16,7 @@ for (const browser of target === "all" ? targets : [target]) {
   fs.rmSync(outDir, { recursive: true, force: true });
   fs.mkdirSync(outDir, { recursive: true });
 
-  for (const folder of ["src", "popup"]) {
+  for (const folder of ["src", "popup", "icons"]) {
     fs.cpSync(path.join(root, folder), path.join(outDir, folder), { recursive: true });
   }
   for (const file of ["README.md", "LICENSE"]) {
