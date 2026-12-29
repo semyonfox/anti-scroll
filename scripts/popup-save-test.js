@@ -108,6 +108,24 @@ document.getElementById("modeAll").dataset.mode = "all";
   assert.equal(document.getElementById("clearTimer").disabled, false);
   holdWrite = false;
 
+  const extend = document.getElementById("extendTimer");
+  const original = stored[config.SETTINGS_KEY];
+  failWrite = true;
+  await extend.listeners.click();
+  assert.equal(stored[config.SETTINGS_KEY].activeUntil, original.activeUntil);
+  assert.equal(document.getElementById("statusPill").textContent, "Save failed");
+  failWrite = false;
+  await extend.listeners.click();
+  assert.equal(stored[config.SETTINGS_KEY].activeUntil, original.activeUntil + 600000);
+  await off.listeners.click({ currentTarget: off });
+  assert.equal(extend.hidden, true, "Off must not offer to extend a retained timer");
+  document.getElementById("durationMinutes").value = "1440";
+  await document.getElementById("startTimer").listeners.click();
+  assert.equal(extend.disabled, true, "extensions must respect the 24-hour limit");
+  const maxEnd = stored[config.SETTINGS_KEY].activeUntil;
+  await extend.listeners.click();
+  assert.equal(stored[config.SETTINGS_KEY].activeUntil, maxEnd);
+
   stored[config.SETTINGS_KEY] = config.DEFAULT_SETTINGS;
   failRead = true;
   nodes.clear();
