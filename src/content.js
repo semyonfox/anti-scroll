@@ -197,6 +197,7 @@
         font-size: 18px !important;
         line-height: 1.2 !important;
         letter-spacing: 0 !important;
+        text-align: center !important;
       }
 
       #anti-scroll-shield p {
