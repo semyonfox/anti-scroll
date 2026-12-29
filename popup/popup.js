@@ -334,6 +334,13 @@
       return;
     }
 
+    if (match?.reason === "recommendations") {
+      elements.statusPill.textContent = "Feed";
+      elements.statusPill.classList.add("blocked");
+      elements.currentStatus.textContent = "Video open, recommendations hidden";
+      return;
+    }
+
     if (match?.active) {
       elements.statusPill.textContent =
         match.type === "all"

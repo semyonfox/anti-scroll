@@ -263,7 +263,7 @@
 
   const SITE_MODES = ["feed", "full-page", "entry-points", "off"];
   const ENTRY_POINT_SELECTORS = {
-    youtube: ["ytm-pivot-bar-item-renderer:has(.pivot-shorts)", "ytd-guide-entry-renderer:has(a[title='Shorts'])", "ytd-mini-guide-entry-renderer:has(a[title='Shorts'])", "#related", ".ytp-ce-element", ".html5-endscreen", "ytd-reel-shelf-renderer", "ytd-rich-shelf-renderer[is-shorts]"],
+    youtube: ["ytm-pivot-bar-item-renderer:has(.pivot-shorts)", "ytd-guide-entry-renderer:has(a[title='Shorts'])", "ytd-mini-guide-entry-renderer:has(a[title='Shorts'])", "#related", ".related-items-container", ".ytp-ce-element", ".html5-endscreen", "ytd-reel-shelf-renderer", "ytd-rich-shelf-renderer[is-shorts]"],
     instagram: ["nav a[href='/reels/']", "nav a[href='/explore/']"],
     x: ["div[data-testid='news_sidebar']", "a[href='/explore/tabs/for-you']"],
     facebook: ["a[href*='/reel/']", "a[href*='/reels/']", "[data-pagelet='Stories']"],
@@ -741,6 +741,11 @@
         active: true,
         reason: "feed",
       };
+    }
+
+    // a video isn't a feed, but the list of what to watch next is
+    if (feedSettings.strictFeeds && urlMatch.presetId === "youtube" && normalizedPathname(url) === "/watch") {
+      return { ...urlMatch, type: "entry-points", reason: "recommendations" };
     }
 
     return {

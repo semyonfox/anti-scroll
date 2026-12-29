@@ -296,7 +296,7 @@ const shieldCases = [
   ["https://www.youtube.com/shorts/abc123", true, "feed"],
   ["https://m.youtube.com/shorts/abc123", true, "feed"],
   ["https://youtu.be/abc123", false, "not-feed-like"],
-  ["https://www.youtube.com/watch?v=abc123", false, "not-feed-like"],
+  ["https://www.youtube.com/watch?v=abc123", true, "entry-points"],
   ["https://www.linkedin.com/feed/", true, "feed"],
   ["https://www.linkedin.com/messaging/", false, "messaging-page"],
   ["https://bsky.app/", true, "feed"],
@@ -629,7 +629,7 @@ console.log("matching smoke ok");
 const assert = require("node:assert/strict");
 for (const [mode, url, active, type] of [
   ["feed", "https://youtube.com/", true, "feed"],
-  ["feed", "https://youtube.com/watch?v=test", false, "preset"],
+  ["feed", "https://youtube.com/watch?v=test", true, "entry-points"],
   ["full-page", "https://youtube.com/watch?v=test", true, "full-page"],
   ["entry-points", "https://youtube.com/watch?v=test", true, "entry-points"],
   ["off", "https://youtube.com/", false, "preset"],
