@@ -206,6 +206,13 @@
     (document.head || document.documentElement).appendChild(style);
   }
 
+  // firefox stops page-lock.js reading objects made here unless they are cloned into the page
+  function readableByPage(detail) {
+    return typeof root.cloneInto === "function"
+      ? root.cloneInto(detail, root.window)
+      : detail;
+  }
+
   function requestMainLockToken() {
     const channelId = createMainLockChannelId();
     const responseEventName = `${MAIN_LOCK_TOKEN_RESPONSE_PREFIX}${channelId}`;
@@ -228,7 +235,7 @@
       });
       document.dispatchEvent(
         new CustomEvent(MAIN_LOCK_TOKEN_REQUEST_EVENT, {
-          detail: { responseEventName, stateEventName },
+          detail: readableByPage({ responseEventName, stateEventName }),
         }),
       );
     } catch {
@@ -256,7 +263,7 @@
     try {
       document.dispatchEvent(
         new CustomEvent(mainLockStateEvent, {
-          detail: { locked, token: mainLockToken },
+          detail: readableByPage({ locked, token: mainLockToken }),
         }),
       );
     } catch {
@@ -266,7 +273,8 @@
 
   function isTopFrame() {
     try {
-      return root.top === root;
+      // firefox content scripts run in a sandbox, so globalThis is not the window
+      return root.top === root.window;
     } catch {
       return false;
     }
