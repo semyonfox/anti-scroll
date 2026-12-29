@@ -84,12 +84,23 @@
     return config.getDomainMatchPatterns(host);
   }
 
-  async function ensureHostPermission(origins) {
+  // chrome closes this popup when it shows the question, so nothing after the
+  // request may run. leave the choice where the background can finish it.
+  // no await before the request, or the click no longer counts as one
+  async function ensureHostPermission(origins, choice = null) {
     if (!origins.length) {
       return true;
     }
 
+    if (choice) {
+      storageSet(api.storage.local, {
+        [config.ACCESS_REQUEST_KEY]: { ...choice, origins, askedAt: Date.now() },
+      }).catch(() => {});
+    }
     const granted = await requestPermissions({ origins });
+    if (choice) {
+      storageSet(api.storage.local, { [config.ACCESS_REQUEST_KEY]: null }).catch(() => {});
+    }
     if (!granted) {
       state.actionError = "Permission was not granted. Your settings are unchanged. Try the action again to grant access.";
       root.AntiScrollTelemetry?.error("permission_failed");
@@ -733,7 +744,7 @@
     const mode = event.currentTarget.dataset.mode;
     if (
       mode === config.MODES.ALL &&
-      !(await ensureHostPermission(config.ALL_SITE_MATCH_PATTERNS))
+      !(await ensureHostPermission(config.ALL_SITE_MATCH_PATTERNS, { mode }))
     ) {
       return;
     }
@@ -812,7 +823,7 @@
       return;
     }
 
-    if (!(await ensureHostPermission(config.getDomainMatchPatterns(host)))) {
+    if (!(await ensureHostPermission(config.getDomainMatchPatterns(host), { domain: host }))) {
       return;
     }
 
@@ -897,7 +908,7 @@
 
   async function addCustomDomain(domain) {
     if (state.loading || state.loadError || state.saving) return;
-    if (!(await ensureHostPermission(config.getDomainMatchPatterns(domain)))) {
+    if (!(await ensureHostPermission(config.getDomainMatchPatterns(domain), { domain }))) {
       return;
     }
 
