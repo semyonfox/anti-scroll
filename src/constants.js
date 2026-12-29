@@ -138,8 +138,6 @@
       "ytd-browse[page-subtype='subscriptions'] ytd-section-list-renderer #contents",
       "ytd-shorts",
       "shorts-carousel",
-      "ytd-search ytd-section-list-renderer",
-      "ytd-two-column-search-results-renderer",
       "ytd-rich-shelf-renderer[is-shorts]",
       "ytd-rich-shelf-renderer[is-shorts='']",
       "ytd-rich-section-renderer:has(ytd-rich-shelf-renderer[is-shorts])",
@@ -567,8 +565,7 @@
         return (
           path === "/" ||
           /^\/shorts(\/|$)/.test(path) ||
-          /^\/feed(\/|$)/.test(path) ||
-          path === "/results"
+          /^\/feed(\/|$)/.test(path)
         );
 
       case "instagram":
@@ -597,7 +594,7 @@
       case "x":
         return (
           path === "/" ||
-          /^\/(home|explore|search|notifications)(\/|$)/.test(path) ||
+          /^\/(home|explore|notifications)(\/|$)/.test(path) ||
           /^\/i\/flow(\/|$)/.test(path) ||
           isSingleSegmentPath(path, [
             "about",
