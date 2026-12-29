@@ -584,8 +584,12 @@ if (!globalThis.AntiScrollConfig && typeof importScripts === "function") {
     });
   }
 
-  api.runtime.onInstalled?.addListener(() => {
+  api.runtime.onInstalled?.addListener((details) => {
     startUp().catch(() => {});
+    // chrome leaves tabs that are already open alone when something is installed
+    if (details?.reason === "install") {
+      startInOpenTabs(api.runtime.getManifest().host_permissions || []).catch(() => {});
+    }
   });
 
   api.runtime.onStartup?.addListener(() => {
