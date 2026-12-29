@@ -15,7 +15,7 @@ async function runCase(changeBeforeRead, hasNavigation) {
   let onMessage;
   const document = {
     referrer: "https://referrer.test/",
-    documentElement: { dataset: {} },
+    documentElement: { dataset: {}, setAttribute() {}, removeAttribute() {} },
     getElementById() { return null; },
     addEventListener() {},
     dispatchEvent() {},
@@ -30,7 +30,9 @@ async function runCase(changeBeforeRead, hasNavigation) {
   const config = {
     DEFAULT_SETTINGS: { mode: "selected" },
     SETTINGS_KEY: "settings",
+    PRESETS: [],
     FEED_SELECTORS: {},
+    ENTRY_POINT_SELECTORS: {},
     getApi() { return api; },
     sanitizeSettings(value) { return value; },
     matchShield(url, settings) {
