@@ -159,9 +159,11 @@
       ".ytp-suggestion-set",
     ],
     instagram: [
-      "main article",
-      "main a[href^='/p/']",
-      "main a[href^='/reel/']",
+      // the login panel is an article too, but only posts have these
+      "main article:has(time, header, video, a[href*='/p/'], a[href*='/reel/'])",
+      "div:has(> [data-polaris-grid-row])",
+      "main a[href*='/p/']",
+      "main a[href*='/reel/']",
       "main div[role='presentation']:has(a[href^='/p/'])",
       "main div[role='presentation']:has(a[href^='/reel/'])",
       "main:has(a[href='/explore/people/'])",
@@ -178,6 +180,8 @@
       "main [data-e2e='browse-video-list']",
       "main [data-e2e='user-post-item']",
       "main div[class*='DivVideoFeed']",
+      // the mobile site
+      "[data-e2e='video-card']",
       "h2:has(button[aria-label='For You'])",
       "h2:has(button[aria-label='Explore'])",
       "h2:has(button[aria-label='Following'])",
@@ -189,6 +193,8 @@
       ".TUXTooltip-reference:has(button[aria-label='Following'])",
     ],
     x: [
+      "main ul:has(> li > [role='article'][data-href*='/status/'])",
+      "main [role='article'][data-href*='/status/']",
       "main[role='main'] div[data-testid='cellInnerDiv']",
       "main[role='main'] article[data-testid='tweet']",
       "main[role='main'] div[aria-label*='Timeline'] > div > div",
@@ -203,6 +209,7 @@
       "div[data-pagelet='MainFeed']",
       "div[data-pagelet*='FeedUnit']",
       "div[data-pagelet^='VideoHome']",
+      "div[role='main'] div[role='main']:has(a[href*='/watch/'])",
       "[role='region'][aria-label='Reels']",
       "[aria-label='Reels and short videos']",
       "a[href*='/reel/']",
@@ -236,6 +243,8 @@
     ],
     twitch: [
       "main:has(#front-page-main-content)",
+      // the mobile site
+      "#page-main-content-wrapper [role='list']",
       "div.side-nav-section:has([data-test-selector='recommended-channel'])",
       "div.side-nav-section:has(a[href^='/directory/category/'])",
       "div.side-nav-section:has([data-test-selector='similarity-channel'])",
@@ -254,13 +263,25 @@
 
   const SITE_MODES = ["feed", "full-page", "entry-points", "off"];
   const ENTRY_POINT_SELECTORS = {
-    youtube: ["ytd-guide-entry-renderer:has(a[title='Shorts'])", "ytd-mini-guide-entry-renderer:has(a[title='Shorts'])", "#related", ".ytp-ce-element", ".html5-endscreen", "ytd-reel-shelf-renderer", "ytd-rich-shelf-renderer[is-shorts]"],
+    youtube: ["ytm-pivot-bar-item-renderer:has(.pivot-shorts)", "ytd-guide-entry-renderer:has(a[title='Shorts'])", "ytd-mini-guide-entry-renderer:has(a[title='Shorts'])", "#related", ".ytp-ce-element", ".html5-endscreen", "ytd-reel-shelf-renderer", "ytd-rich-shelf-renderer[is-shorts]"],
     instagram: ["nav a[href='/reels/']", "nav a[href='/explore/']"],
     x: ["div[data-testid='news_sidebar']", "a[href='/explore/tabs/for-you']"],
     facebook: ["a[href*='/reel/']", "a[href*='/reels/']", "[data-pagelet='Stories']"],
     linkedin: [".feed-right-rail", ".feed-shared-news-module", ".feed-follows-module"],
     reddit: ["recent-posts", "reddit-recent-pages", "#right-sidebar-container"],
-    twitch: ["div.side-nav-section:has([data-test-selector='recommended-channel'])"],
+    twitch: [
+      "div.side-nav-section:has([data-test-selector='recommended-channel'])",
+      "div.side-nav-section:has(a[href^='/directory/category/'])",
+      "div.side-nav-section:has([data-test-selector='similarity-channel'])",
+    ],
+    tiktok: [
+      "h2:has(button[aria-label='For You'])",
+      "h2:has(button[aria-label='Explore'])",
+      "h2:has(button[aria-label='Following'])",
+      ".TUXTooltip-reference:has(button[aria-label='For You'])",
+      ".TUXTooltip-reference:has(button[aria-label='Explore'])",
+      ".TUXTooltip-reference:has(button[aria-label='Following'])",
+    ],
     github: ["aside.feed-right-column", ".feed-right-sidebar"],
   };
 

@@ -95,10 +95,68 @@
       }
     }
 
+    // visibility only, so a feed the user allows appears without a layout jump
+    for (const [presetId, selectors] of Object.entries(FEED_SELECTORS)) {
+      for (const selector of selectors) {
+        rules.push(`
+          :root[data-anti-scroll-pending="${presetId}"] ${selector} {
+            visibility: hidden !important;
+          }
+        `);
+      }
+    }
+
     return rules.join("\n");
   }
 
   const { storageGet } = config;
+  const rootMarks = new Map();
+  let rootMarkObserver = null;
+  let rootMarkRepairs = 0;
+
+  function setRootMark(name, value) {
+    const html = document.documentElement;
+    if (!html) return;
+
+    if (value === null) {
+      rootMarks.delete(name);
+      html.removeAttribute(name);
+      return;
+    }
+
+    rootMarks.set(name, value);
+    html.setAttribute(name, value);
+    if (rootMarkObserver) return;
+    rootMarkObserver = new MutationObserver(repairRootMarks);
+    rootMarkObserver.observe(html, { attributes: true });
+  }
+
+  // x.com resets every attribute on <html> when its app starts. put ours back
+  // before the next paint, with a limit so a site can't trap us in a loop
+  function repairRootMarks() {
+    const html = document.documentElement;
+    const missing = Array.from(rootMarks).filter(([name, value]) => html.getAttribute(name) !== value);
+    if (!missing.length || rootMarkRepairs >= 20) return;
+    rootMarkRepairs += 1;
+    for (const [name, value] of missing) html.setAttribute(name, value);
+  }
+
+  // settings arrive a few frames after document_start, long enough for a fast
+  // page to paint its feed. hold feeds back until then, but never for long
+  function holdFeedUntilSettings() {
+    const preset = isTopFrame() && document.documentElement && config.PRESETS.find((item) =>
+      item.domains.some((domain) => config.domainMatches(location.hostname, domain)) &&
+      config.isFeedLikePage(location.href, item.id));
+    if (!preset) return;
+
+    ensureStyle();
+    setRootMark("data-anti-scroll-pending", preset.id);
+    root.setTimeout(releaseHeldFeed, 1000);
+  }
+
+  function releaseHeldFeed() {
+    setRootMark("data-anti-scroll-pending", null);
+  }
 
   function ensureStyle() {
     if (document.getElementById("anti-scroll-style")) {
@@ -139,6 +197,7 @@
         inset: 0 !important;
         z-index: 2147483647 !important;
         display: grid !important;
+        outline: 0 !important;
         place-items: safe center !important;
         box-sizing: border-box !important;
         overflow: auto !important;
@@ -149,6 +208,8 @@
       }
 
       #anti-scroll-shield h1 {
+        border: 0 !important;
+        padding: 0 !important;
         display: block !important;
         margin-bottom: 6px !important;
         margin-top: 0 !important;
@@ -174,7 +235,10 @@
         box-sizing: border-box !important;
         width: min(680px, calc(100% - 24px)) !important;
         min-height: 180px !important;
+        flex: none !important;
+        align-self: flex-start !important;
         display: grid !important;
+        outline: 0 !important;
         place-items: center !important;
         margin: 12px auto !important;
         padding: 24px !important;
@@ -186,7 +250,21 @@
         text-align: center !important;
       }
 
+      /* bluesky's feed box is as wide as the window with a 600px column inside */
+      :root[data-anti-scroll-feed-preset="bluesky"] #anti-scroll-feed-placeholder {
+        width: min(400px, calc(100% - 24px)) !important;
+      }
+
+      /* and on a phone its tabs float over the top of the feed */
+      @media (max-width: 799px) {
+        :root[data-anti-scroll-feed-preset="bluesky"] #anti-scroll-feed-placeholder {
+          margin-top: 116px !important;
+        }
+      }
+
       #anti-scroll-feed-placeholder h2 {
+        border: 0 !important;
+        padding: 0 !important;
         display: block !important;
         margin-bottom: 6px !important;
         margin-top: 0 !important;
@@ -740,15 +818,21 @@
   }
 
   function insertFeedPlaceholder(targets) {
-    if (shieldMatch?.type === "entry-points" || !targets.length) {
+    // the notice belongs where the feed was, not in a sidebar beside a hidden link
+    const sideSelectors = (config.ENTRY_POINT_SELECTORS[shieldMatch?.presetId] || []).join(",");
+    const feedTargets = sideSelectors
+      ? targets.filter((target) => !target.closest(sideSelectors))
+      : targets;
+
+    if (shieldMatch?.type === "entry-points" || !feedTargets.length) {
       document.getElementById("anti-scroll-feed-placeholder")?.remove();
       return;
     }
 
     // Set insertion order follows selector list order, not the page, so pick
     // whichever target comes first in the document for stable placement.
-    const outerTargets = targets.filter((target) => !targets.some((other) => other !== target && other.contains(target)));
-    const firstTarget = outerTargets.reduce((top, element) => {
+    const outerTargets = feedTargets.filter((target) => !feedTargets.some((other) => other !== target && other.contains(target)));
+    let feedTarget = outerTargets.reduce((top, element) => {
       if (!top) {
         return element;
       }
@@ -758,7 +842,14 @@
         ? element
         : top;
     }, null);
-    const parent = targetInsertionParent(firstTarget);
+
+    // a wrapper can start matching only once its children arrive, and the live
+    // css then hides it with the notice inside, so step out to the widest one
+    const feedSelector = `:is(${currentSurfaceSelectors().join(",")})`;
+    while (feedTarget?.parentElement?.closest(feedSelector)) {
+      feedTarget = feedTarget.parentElement.closest(feedSelector);
+    }
+    const parent = targetInsertionParent(feedTarget);
     let placeholder = document.getElementById("anti-scroll-feed-placeholder");
 
     if (!placeholder) {
@@ -780,12 +871,15 @@
       placeholder.replaceChildren(content);
     }
 
-    if (firstTarget && firstTarget.parentElement === parent) {
+    if (feedTarget && feedTarget.parentElement === parent) {
+      // in a grid the feed can be pinned to a column, so stand in the same one
+      const { gridArea, order } = getComputedStyle(feedTarget);
+      Object.assign(placeholder.style, { gridArea, order });
       if (
         placeholder.parentElement !== parent ||
-        placeholder.nextSibling !== firstTarget
+        placeholder.nextSibling !== feedTarget
       ) {
-        parent.insertBefore(placeholder, firstTarget);
+        parent.insertBefore(placeholder, feedTarget);
       }
       return;
     }
@@ -807,10 +901,9 @@
     ensureStyle();
     hideFullPageShield();
     const focused = document.activeElement;
-    document.documentElement.dataset.antiScrollEntryPoints = String(shieldMatch.type === "entry-points");
-    document.documentElement.dataset.antiScrollFeedSurface = "true";
-    document.documentElement.dataset.antiScrollFeedPreset =
-      shieldMatch.presetId || "";
+    setRootMark("data-anti-scroll-entry-points", String(shieldMatch.type === "entry-points"));
+    setRootMark("data-anti-scroll-feed-surface", "true");
+    setRootMark("data-anti-scroll-feed-preset", shieldMatch.presetId || "");
 
     clearFeedTargets();
     const targets = getFeedTargets();
@@ -829,11 +922,9 @@
   }
 
   function hideFeedSurfaceShield() {
-    if (document.documentElement) {
-      delete document.documentElement.dataset.antiScrollEntryPoints;
-      delete document.documentElement.dataset.antiScrollFeedSurface;
-      delete document.documentElement.dataset.antiScrollFeedPreset;
-    }
+    setRootMark("data-anti-scroll-entry-points", null);
+    setRootMark("data-anti-scroll-feed-surface", null);
+    setRootMark("data-anti-scroll-feed-preset", null);
 
     clearFeedTargets();
     document.getElementById("anti-scroll-feed-placeholder")?.remove();
@@ -919,7 +1010,7 @@
 
     ensureStyle();
     hideFeedSurfaceShield();
-    document.documentElement.dataset.antiScrollShield = "true";
+    setRootMark("data-anti-scroll-shield", "true");
 
     let shield = document.getElementById("anti-scroll-shield");
     if (!shield) {
@@ -947,9 +1038,7 @@
   }
 
   function hideFullPageShield() {
-    if (document.documentElement) {
-      delete document.documentElement.dataset.antiScrollShield;
-    }
+    setRootMark("data-anti-scroll-shield", null);
 
     const shield = document.getElementById("anti-scroll-shield");
     const restoreFocus = shield?.contains(document.activeElement);
@@ -1011,11 +1100,11 @@
     }
 
     if (locked && settings.lockPage) {
-      document.documentElement.dataset.antiScrollLocked = "true";
+      setRootMark("data-anti-scroll-locked", "true");
       return;
     }
 
-    delete document.documentElement.dataset.antiScrollLocked;
+    setRootMark("data-anti-scroll-locked", null);
   }
 
   function enableLock() {
@@ -1072,6 +1161,7 @@
     }
 
     scheduleTimerRefresh(match);
+    releaseHeldFeed();
   }
 
   function scheduleTimerRefresh(match = null) {
@@ -1342,6 +1432,8 @@
     }
   }, 300);
 
+  holdFeedUntilSettings();
+
   storageGet(api.storage.sync, {
     [config.SETTINGS_KEY]: config.DEFAULT_SETTINGS,
   }).then((stored) => {
@@ -1350,5 +1442,5 @@
     }
     settings = config.sanitizeSettings(stored[config.SETTINGS_KEY]);
     applyState();
-  }).catch(() => {});
+  }).catch(releaseHeldFeed);
 })(globalThis);

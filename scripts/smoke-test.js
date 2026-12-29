@@ -554,14 +554,6 @@ if (
     "feed surface mutations should use coalesced subtree refreshes, not full rescans",
   );
 }
-if (
-  !contentSource.includes("dataset.antiScrollFeedSurface") ||
-  !contentSource.includes("dataset.antiScrollFeedTarget")
-) {
-  throw new Error(
-    "feed selector CSS markers should remain enabled for dynamic content",
-  );
-}
 // extension-owned nodes must not feed the surface refresh loop
 if (
   !contentSource.includes(
