@@ -118,6 +118,8 @@ h1 {
 
 .mode-row button {
   flex: 1 1 auto;
+  min-width: min-content;
+  overflow-wrap: normal;
   padding-inline: 4px;
   color: var(--muted);
   border-color: transparent;
