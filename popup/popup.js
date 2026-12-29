@@ -1215,6 +1215,10 @@
     });
     elements.siteList.addEventListener("change", toggleSite);
     elements.siteList.addEventListener("click", clickSiteList);
+    // the popup is short, so an opened section would start below the fold
+    for (const section of document.querySelectorAll?.("details") || []) {
+      section.addEventListener("toggle", () => section.open && section.scrollIntoView({ block: "start" }));
+    }
     elements.selectAll.addEventListener("click", selectAll);
     elements.clearSelected.addEventListener("click", clearSelected);
     elements.resetStats.addEventListener("click", resetStats);
