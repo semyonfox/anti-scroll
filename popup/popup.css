@@ -100,18 +100,7 @@ h1 {
 
 .pill { color: var(--muted); font-size: 13px; font-weight: 600; }
 .pill.blocked, .pill.selected { color: var(--accent); }
-.landscape {
-  display: grid;
-  align-items: center;
-  grid-template-columns: minmax(0, 1fr) 40%;
-  border-radius: 14px;
-  background: var(--mint);
-  padding-left: 14px;
-  overflow: hidden;
-}
-
-.landscape > div { padding-block: 14px; }
-.landscape img { align-self: end; width: 100%; height: auto; }
+.current-site { padding: 14px; border-radius: 14px; background: var(--mint); }
 #currentHost { font-size: 20px; letter-spacing: -0.03em; line-height: 1.2; }
 #currentStatus { margin-top: 5px; font-size: 13px; line-height: 1.4; }
 .current-actions { flex-wrap: wrap; margin-top: 10px; }
