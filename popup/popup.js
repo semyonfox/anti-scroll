@@ -103,7 +103,6 @@
     }
     if (!granted) {
       state.actionError = "Permission was not granted. Your settings are unchanged. Try the action again to grant access.";
-      root.AntiScrollTelemetry?.error("permission_failed");
       render();
     }
     return granted;
@@ -147,7 +146,6 @@
         state.saveError = true;
         render();
       }
-      root.AntiScrollTelemetry?.error("storage_failed");
       return false;
     } finally {
       state.saving = false;
@@ -616,7 +614,6 @@
     elements.strictFeeds.checked = state.settings.strictFeeds;
     elements.allowEditableFields.checked = state.settings.allowEditableFields;
     elements.allowMessagingPages.checked = state.settings.allowMessagingPages;
-    elements.anonymousTelemetryEnabled.checked = state.settings.anonymousTelemetryEnabled;
   }
 
   function renderFeedback() {
@@ -636,7 +633,6 @@
       for (const control of container.querySelectorAll?.("input, button") || []) control.disabled = unavailable;
     }
     for (const control of [elements.addSchedule, elements.scheduleStart, elements.scheduleEnd]) control.disabled = unavailable;
-    elements.anonymousTelemetryEnabled.disabled = unavailable || !root.AntiScrollTelemetry?.configured;
   }
 
   function analyticsEntries(counts, labelForKey) {
@@ -978,7 +974,6 @@
     // no response means the write failed; keep the real numbers instead of flashing zeros
     if (!response?.analytics) {
       state.actionError = "Could not reset local activity. Your counts are unchanged. Try again.";
-      root.AntiScrollTelemetry?.error("storage_failed");
       renderFeedback();
       return;
     }
@@ -1025,13 +1020,11 @@
       state.loadError = false;
     } catch {
       state.loadError = true;
-      root.AntiScrollTelemetry?.error("storage_failed");
     }
     state.loading = false;
     render();
     if (!state.loadError) {
       if (retryHadFocus) elements.modeSelected.focus({ preventScroll: true });
-      root.AntiScrollTelemetry?.open();
     }
   }
 
@@ -1085,7 +1078,6 @@
       "actionFeedback",
       "retryLoad",
       "searchResults",
-      "anonymousTelemetryEnabled",
     ]) {
       elements[id] = $(id);
     }
@@ -1103,7 +1095,6 @@
     elements.scheduleOnly.addEventListener("change", toggleOption);
     elements.startTimer.addEventListener("click", startTimer);
     elements.retryLoad.addEventListener("click", loadInitialState);
-    elements.anonymousTelemetryEnabled.addEventListener("change", toggleOption);
     elements.durationMinutes.addEventListener("keydown", async (event) => {
       if (event.key !== "Enter") {
         return;

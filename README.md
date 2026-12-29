@@ -49,7 +49,6 @@ request. There are no per-browser branches.
 - Allows typing fields by default.
 - Allows common DM/messaging pages by default.
 - Tracks blocked attempts locally only, with a per-site and per-domain breakdown in the popup.
-- Has an opt-in "Share anonymous diagnostics" toggle. It stays disabled because no collector endpoint is configured in `src/telemetry.js`, so nothing is sent.
 - Research notes and source links for comparable extensions are in `RESEARCH.md`.
 - Selector update steps and review checklist are in `SELECTOR_MAINTENANCE.md`.
 
