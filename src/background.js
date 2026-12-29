@@ -8,6 +8,7 @@ if (!globalThis.AntiScrollConfig && typeof importScripts === "function") {
   const config = root.AntiScrollConfig;
   const api = config.getApi();
   const BADGE_ALARM = "anti-scroll-badge-refresh";
+  const ACCESS_REQUEST_LIMIT_MS = 5 * 60 * 1000;
   const ANALYTICS_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
   const DYNAMIC_SCRIPT_IDS = [
     "anti-scroll-dynamic-page-lock",
@@ -201,12 +202,34 @@ if (!globalThis.AntiScrollConfig && typeof importScripts === "function") {
     }
   }
 
+  async function registeredMatches() {
+    try {
+      const [script] = await api.scripting.getRegisteredContentScripts({ ids: [DYNAMIC_SCRIPT_IDS[1]] });
+      return script?.matches || [];
+    } catch {
+      return [];
+    }
+  }
+
+  // registering only covers pages loaded later. the tab someone just blocked is
+  // already open, so start there too. both scripts ignore a second copy
+  async function startInOpenTabs(origins) {
+    if (!origins.length || !api.scripting.executeScript || !api.tabs?.query) return;
+    const tabs = await api.tabs.query({ url: origins });
+    await Promise.allSettled(tabs.filter((tab) => !tab.discarded).map(async ({ id }) => {
+      const target = { tabId: id, allFrames: true };
+      await api.scripting.executeScript({ target, files: ["src/page-lock.js"], world: "MAIN" });
+      await api.scripting.executeScript({ target, files: ["src/constants.js", "src/content.js"] });
+    }));
+  }
+
   async function syncDynamicContentScripts(settings) {
     if (!api.scripting?.registerContentScripts) {
       return;
     }
 
     const matches = dynamicMatches(settings);
+    const alreadyCovered = new Set(await registeredMatches());
     await unregisterDynamicContentScripts();
 
     if (!matches.length) {
@@ -228,7 +251,6 @@ if (!globalThis.AntiScrollConfig && typeof importScripts === "function") {
           js: ["src/page-lock.js"],
           runAt: "document_start",
           allFrames: true,
-          matchAboutBlank: true,
           matchOriginAsFallback: true,
           world: "MAIN",
         },
@@ -238,11 +260,11 @@ if (!globalThis.AntiScrollConfig && typeof importScripts === "function") {
           js: ["src/constants.js", "src/content.js"],
           runAt: "document_start",
           allFrames: true,
-          matchAboutBlank: true,
           matchOriginAsFallback: true,
         },
       ]);
       await setRegistrationStatus({ missing });
+      await startInOpenTabs(allowed.filter((origin) => !alreadyCovered.has(origin)));
     } catch (error) {
       await setRegistrationStatus({ missing, error: String(error) });
       throw error;
@@ -286,24 +308,9 @@ if (!globalThis.AntiScrollConfig && typeof importScripts === "function") {
     });
   }
 
-  // Seed-if-absent runs inside the settings queue so a popup write racing the
-  // install-time seed cannot be clobbered by a stale default.
-  function seedDefaultSettings() {
-    return enqueueSettingsUpdate(async () => {
-      const stored = await storageGet(api.storage.sync, {
-        [config.SETTINGS_KEY]: null,
-      });
-
-      if (!stored[config.SETTINGS_KEY]) {
-        await storageSet(api.storage.sync, {
-          [config.SETTINGS_KEY]: config.DEFAULT_SETTINGS,
-        });
-      }
-    });
-  }
-
-  async function ensureDefaults() {
-    await seedDefaultSettings();
+  // defaults are never written: on a new device sync may not have arrived yet,
+  // and a stored default would replace the settings it is about to bring
+  async function startUp() {
     const settings = await expireElapsedTimer();
     await reconcileDynamicContentScripts(null, settings);
     await updateBadge(settings);
@@ -578,11 +585,11 @@ if (!globalThis.AntiScrollConfig && typeof importScripts === "function") {
   }
 
   api.runtime.onInstalled?.addListener(() => {
-    ensureDefaults().catch(() => {});
+    startUp().catch(() => {});
   });
 
   api.runtime.onStartup?.addListener(() => {
-    ensureDefaults().catch(() => {});
+    startUp().catch(() => {});
   });
 
   api.alarms?.onAlarm?.addListener((alarm) => {
@@ -612,7 +619,7 @@ if (!globalThis.AntiScrollConfig && typeof importScripts === "function") {
     reconcileDynamicContentScripts(previousSettings, settings).catch(() => {});
   });
 
-  ensureDefaults().catch(() => {});
+  startUp().catch(() => {});
 
   // Grants and revocations made outside the popup (browser site settings)
   // never touch storage, so re-filter registrations when they happen.
@@ -634,7 +641,28 @@ if (!globalThis.AntiScrollConfig && typeof importScripts === "function") {
     });
   }
 
-  api.permissions?.onAdded?.addListener(refreshDynamicRegistration);
+  // finishes what the popup was asked to do when the browser closed it. the time
+  // limit keeps a refused choice from coming back with some later grant
+  function finishAccessRequest() {
+    return enqueueSettingsUpdate(async () => {
+      const stored = await storageGet(api.storage.local, { [config.ACCESS_REQUEST_KEY]: null });
+      const request = stored[config.ACCESS_REQUEST_KEY];
+      if (!request || Date.now() - request.askedAt > ACCESS_REQUEST_LIMIT_MS) return;
+      if (!(await permissionsContains({ origins: request.origins }))) return;
+
+      const settings = await getSettings();
+      await saveSettings({
+        ...settings,
+        mode: request.mode || settings.mode,
+        customDomains: config.uniqueDomains([...settings.customDomains, request.domain]),
+      });
+      await storageSet(api.storage.local, { [config.ACCESS_REQUEST_KEY]: null });
+    });
+  }
+
+  api.permissions?.onAdded?.addListener(() => {
+    finishAccessRequest().catch(() => {}).then(refreshDynamicRegistration);
+  });
   api.permissions?.onRemoved?.addListener(refreshDynamicRegistration);
 
   api.webNavigation?.onHistoryStateUpdated?.addListener((details) => {

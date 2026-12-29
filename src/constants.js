@@ -4,6 +4,7 @@
   const SETTINGS_KEY = "antiScrollSettings";
   const ANALYTICS_KEY = "antiScrollAnalytics";
   const REGISTRATION_STATUS_KEY = "antiScrollRegistrationStatus";
+  const ACCESS_REQUEST_KEY = "antiScrollAccessRequest";
   const MODES = {
     DISABLED: "disabled",
     SELECTED: "selected",
@@ -887,6 +888,7 @@
     SETTINGS_KEY,
     ANALYTICS_KEY,
     REGISTRATION_STATUS_KEY,
+    ACCESS_REQUEST_KEY,
     MODES,
     PRESETS,
     FEED_SELECTORS,

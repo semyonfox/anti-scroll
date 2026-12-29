@@ -11,6 +11,7 @@ let permissionRemovals = [];
 let removeShouldFail = false;
 const registeredScripts = [];
 const storageChangeListeners = [];
+let permissionAddedListener;
 let registrationGate = null;
 let registrationFailures = 0;
 let historyStateListener = null;
@@ -105,6 +106,11 @@ globalThis.chrome = {
       callback?.(true);
       return Promise.resolve(true);
     },
+    onAdded: {
+      addListener(listener) {
+        permissionAddedListener = listener;
+      },
+    },
   },
   alarms: {
     create(name, info) { badgeAlarms.push({ name, ...info }); },
@@ -127,6 +133,12 @@ globalThis.chrome = {
   },
   scripting: {
     registerContentScripts(details) {
+      // browsers refuse the whole call over one property they don't know
+      const known = ["id", "matches", "js", "runAt", "allFrames", "matchOriginAsFallback", "world"];
+      const unknown = details.flatMap(Object.keys).find((key) => !known.includes(key));
+      if (unknown) {
+        return Promise.reject(new Error(`Unexpected property: '${unknown}'`));
+      }
       if (registrationFailures > 0) {
         registrationFailures -= 1;
         return Promise.reject(new Error("unsupported world"));
@@ -666,6 +678,26 @@ function setSettings(settings) {
       ),
     "registration after granting a missing permission",
   );
+
+  // chrome closes the popup while it asks, so the grant alone has to finish the job
+  const asked = (domain, minutesAgo) => {
+    storage.local[config.ACCESS_REQUEST_KEY] = {
+      domain,
+      origins: config.getDomainMatchPatterns(domain),
+      askedAt: Date.now() - minutesAgo * 60 * 1000,
+    };
+    permissionAddedListener();
+  };
+  asked("refused-earlier.example", 60);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  asked("asked-just-now.example", 0);
+  await waitFor(
+    () => storage.sync[config.SETTINGS_KEY].customDomains.includes("asked-just-now.example"),
+    "the site added by a grant after the popup closed",
+  );
+  if (storage.sync[config.SETTINGS_KEY].customDomains.includes("refused-earlier.example")) {
+    throw new Error("expected an old unanswered choice to stay unanswered");
+  }
 
   registrationFailures = 1;
   registeredScripts.length = 0;
