@@ -268,6 +268,16 @@
         text-align: center !important;
       }
 
+      #anti-scroll-feed-placeholder[data-dark] {
+        border-color: rgba(241, 243, 245, 0.16) !important;
+        background: #1c2126 !important;
+        color: #f1f3f5 !important;
+      }
+
+      #anti-scroll-feed-placeholder[data-dark] p {
+        color: #a9b3bb !important;
+      }
+
       /* bluesky's feed box is as wide as the window with a 600px column inside */
       :root[data-anti-scroll-feed-preset="bluesky"] #anti-scroll-feed-placeholder {
         width: min(400px, calc(100% - 24px)) !important;
@@ -301,16 +311,6 @@
       #anti-scroll-feed-placeholder p {
         margin: 0 !important;
         color: #697178 !important;
-      }
-
-      #anti-scroll-feed-placeholder[data-dark] {
-        border-color: rgba(241, 243, 245, 0.16) !important;
-        background: #1c2126 !important;
-        color: #f1f3f5 !important;
-      }
-
-      #anti-scroll-feed-placeholder[data-dark] p {
-        color: #a9b3bb !important;
       }
 
       ${buildFeedSelectorCss()}
