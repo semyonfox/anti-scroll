@@ -209,12 +209,6 @@ const cases = [
     "paused",
   ],
   [
-    config.sanitizeSettings({ ...baseSettings, allowMessagingPages: false }),
-    "https://x.com/messages",
-    true,
-    "x",
-  ],
-  [
     config.sanitizeSettings({ mode: config.MODES.ALL }),
     "https://openai.com/",
     true,
@@ -250,7 +244,7 @@ const feedCases = [
   ["https://www.reddit.com/r/webdev/comments/abc/post/", false],
   ["https://www.reddit.com/r/all/new", true],
   ["https://www.reddit.com/r/funny/rising/", true],
-  ["https://www.reddit.com/u/spez", true],
+  ["https://www.reddit.com/u/spez", false],
   ["https://www.reddit.com/r/webdev/wiki/index", false],
   ["https://www.youtube.com/", true],
   ["https://www.youtube.com/shorts/abc123", true],
@@ -264,21 +258,26 @@ const feedCases = [
   ["https://x.com/i/chat", false],
   ["https://www.tiktok.com/foryou", true],
   ["https://www.tiktok.com/@someone/video/123", false],
-  ["https://www.tiktok.com/@creator", true],
+  ["https://www.tiktok.com/@creator", false],
   ["https://x.com/home", true],
-  ["https://x.com/someone", true],
+  ["https://x.com/someone", false],
   ["https://x.com/messages", false],
   ["https://twitter.com/home", true],
   ["https://twitter.com/messages", false],
   ["https://old.reddit.com/r/all/", true],
   ["https://www.linkedin.com/feed/", true],
   ["https://www.linkedin.com/messaging/", false],
-  ["https://www.linkedin.com/mynetwork/", true],
+  ["https://www.linkedin.com/mynetwork/", false],
+  ["https://www.linkedin.com/feed/update/urn:li:activity:1/", false],
+  ["https://www.facebook.com/friends", false],
+  ["https://www.facebook.com/groups/123/posts/456/", false],
+  ["https://www.instagram.com/someone/", false],
+  ["https://www.threads.com/", true],
   ["https://www.facebook.com/watch", true],
   ["https://www.facebook.com/groups/123", true],
   ["https://www.facebook.com/messages", false],
-  ["https://www.threads.com/@someone", true],
-  ["https://threads.net/@someone", true],
+  ["https://www.threads.com/@someone", false],
+  ["https://threads.net/@someone", false],
   ["https://bsky.app/", true],
   ["https://bsky.app/profile/user", false],
   ["https://github.com/", false],
@@ -295,17 +294,10 @@ const feedCases = [
 const shieldCases = [
   ["https://www.youtube.com/shorts/abc123", true, "feed"],
   ["https://m.youtube.com/shorts/abc123", true, "feed"],
-  ["https://youtu.be/abc123", false, "not-feed-like"],
   ["https://www.youtube.com/watch?v=abc123", true, "entry-points"],
   ["https://www.linkedin.com/feed/", true, "feed"],
   ["https://www.linkedin.com/messaging/", false, "messaging-page"],
   ["https://bsky.app/", true, "feed"],
-  [
-    "https://x.com/home",
-    false,
-    "not-feed-shielded",
-    config.sanitizeSettings({ ...baseSettings, strictFeeds: false }),
-  ],
   ["https://github.com/", true, "feed", optInSettings],
   ["https://github.com/openai/codex", false, "not-feed-like", optInSettings],
   ["https://news.ycombinator.com/news", true, "feed", optInSettings],
@@ -349,12 +341,9 @@ for (const [settings, url, active, marker] of cases) {
 }
 
 for (const [url, expected, settings = baseSettings] of feedCases) {
-  const match = config.matchUrl(url, settings);
-  const shield = config.matchFeedShield(url, match, settings);
-  if (shield.active !== expected) {
-    throw new Error(
-      `${url}: expected feed shield=${expected}, got ${shield.active}`,
-    );
+  const shield = config.matchShield(url, settings);
+  if ((shield.active && shield.type === "feed") !== expected) {
+    throw new Error(`${url}: expected feed shield=${expected}, got ${shield.type}`);
   }
 }
 
@@ -627,21 +616,67 @@ console.log("matching smoke ok");
 
 
 const assert = require("node:assert/strict");
-for (const [mode, url, active, type] of [
-  ["feed", "https://youtube.com/", true, "feed"],
-  ["feed", "https://youtube.com/watch?v=test", true, "entry-points"],
-  ["full-page", "https://youtube.com/watch?v=test", true, "full-page"],
-  ["entry-points", "https://youtube.com/watch?v=test", true, "entry-points"],
-  ["off", "https://youtube.com/", false, "preset"],
+const typeOf = (url, settings, isOpen) => {
+  const match = config.matchShield(url, settings, isOpen);
+  return match.active ? match.type : match.reason;
+};
+const parts = (site, choices) => ({ siteParts: { [site]: choices } });
+
+// one switch changes one part and nothing else on the site
+assert.equal(typeOf("https://youtube.com/", parts("youtube", { home: false })), "entry-points");
+assert.equal(typeOf("https://youtube.com/shorts/a", parts("youtube", { home: false })), "feed");
+assert.equal(typeOf("https://youtube.com/results?search_query=a", {}), "entry-points");
+assert.equal(typeOf("https://youtube.com/results?search_query=a", parts("youtube", { search: true })), "feed");
+assert.deepEqual(config.matchShield("https://youtube.com/watch?v=a", parts("youtube", { related: false })).links, ["shorts"]);
+assert.equal(typeOf("https://reddit.com/u/someone", parts("reddit", { profiles: true })), "feed");
+assert.equal(typeOf("https://reddit.com/r/galway", parts("reddit", { communities: false })), "feed-allowed");
+assert.equal(typeOf("https://reddit.com/r/popular", parts("reddit", { communities: false })), "feed");
+
+// following can be allowed while for you stays hidden, and the other way round
+const followingOpen = (selector) => selector === config.FOLLOWING_TAB.x;
+const allowFollowing = parts("x", { following: false });
+assert.equal(typeOf("https://x.com/home", allowFollowing), "feed");
+assert.equal(typeOf("https://x.com/home", allowFollowing, followingOpen), "entry-points");
+assert.equal(typeOf("https://x.com/home", {}, followingOpen), "feed");
+for (const [site, following, home] of [
+  ["threads", "https://threads.com/following", "https://threads.com/"],
+  ["instagram", "https://instagram.com/?variant=following", "https://instagram.com/"],
+  ["facebook", "https://facebook.com/?filter=all&sk=h_chr", "https://facebook.com/"],
+  ["youtube", "https://youtube.com/feed/subscriptions", "https://youtube.com/"],
 ]) {
-  const settings = { siteModes: { youtube: mode } };
-  const match = config.matchShield(url, settings);
-  assert.equal(match.active, active, mode);
-  assert.equal(match.type, type, mode);
+  const settings = parts(site, { following: false });
+  assert.equal(config.matchShield(following, {}).feeds.length, 1, following);
+  assert.equal(config.matchShield(following, settings).feeds.length, 0, following);
+  assert.equal(config.matchShield(home, settings).feeds.length, 1, home);
 }
-assert.deepEqual(Object.keys(config.sanitizeSettings({}).siteModes), []);
-assert.equal(config.sanitizeSettings({ siteModes: { youtube: "invalid" } }).siteModes.youtube, undefined);
-assert.equal(config.matchShield("https://instagram.com/direct/", { siteModes: { instagram: "full-page" } }).active, false);
+
+// messages stay open even with the whole site blocked
+for (const url of [
+  "https://instagram.com/direct/inbox/", "https://x.com/messages/1", "https://x.com/i/chat",
+  "https://facebook.com/messages/t/1", "https://linkedin.com/messaging/", "https://threads.com/messages",
+  "https://bsky.app/messages", "https://tiktok.com/messages", "https://chat.reddit.com/", "https://reddit.com/message/inbox",
+]) {
+  const whole = Object.fromEntries(config.PRESETS.map(({ id }) => [id, { whole: true }]));
+  assert.equal(typeOf(url, { siteParts: whole }), "messaging-page", url);
+  assert.equal(typeOf(url, {}), "messaging-page", url);
+}
+
+// settings saved before parts existed keep doing what they did
+for (const [saved, url, expected] of [
+  [{ siteModes: { youtube: "feed" } }, "https://youtube.com/", "feed"],
+  [{ siteModes: { youtube: "full-page" } }, "https://youtube.com/watch?v=a", "full-page"],
+  [{ siteModes: { youtube: "entry-points" } }, "https://youtube.com/", "entry-points"],
+  [{ siteModes: { youtube: "off" } }, "https://youtube.com/", "not-blocked"],
+  [{ strictFeeds: false }, "https://youtube.com/", "not-blocked"],
+  [{ strictFeeds: false, siteModes: { youtube: "feed" } }, "https://youtube.com/", "feed"],
+  [{ siteModes: { youtube: "nonsense" } }, "https://youtube.com/", "feed"],
+]) {
+  const migrated = config.sanitizeSettings(saved);
+  assert.equal(typeOf(url, saved), expected, JSON.stringify(saved));
+  assert.deepEqual(config.sanitizeSettings(migrated), migrated, "a second pass should change nothing");
+  assert.equal("siteModes" in migrated || "strictFeeds" in migrated, false);
+}
+assert.equal(config.sanitizeSettings(parts("youtube", { shorts: "yes", nonsense: true })).siteParts.youtube, undefined);
 
 assert.equal(config.sanitizeSettings({}).scheduleOnly, false);
 assert.equal(config.sanitizeSettings({ scheduleOnly: "true" }).scheduleOnly, false);

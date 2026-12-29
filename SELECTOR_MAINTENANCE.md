@@ -39,6 +39,7 @@ Facebook issue tracker, and 2026 scraping guides for X/TikTok testid stability.
 
 ## 2. Update source selectors
 
+- Selectors live in `SITE_PARTS`, one list per switch in the popup. Only add a part that exists on the site and that you have seen hidden there.
 - Add a site to `PRESETS` only when it belongs in the supported list. Anything else works as a custom domain.
 - Add or adjust URL cases in `scripts/smoke-test.js` for any route change. `pnpm verify` fails if a preset has no shielded feed route there.
 

@@ -4,6 +4,43 @@ const os = require("node:os");
 const path = require("node:path");
 const { chromium } = require("playwright");
 
+// both of x's web apps, reduced to their tabs and posts. layouts as described in
+// github.com/namzo/x-default-list, since home needs an account
+const X_HOME = {
+  new: `<main><header><div role="tablist">
+      <button role="tab" data-pinned-timeline="for-you" aria-selected="true">For you</button>
+      <button role="tab" data-pinned-timeline="following" aria-selected="false">Following</button></div></header>
+    <section><ul><li><article role="article" data-href="/a/status/1">Post</article></li></ul></section></main>`,
+  old: `<main role="main"><div data-testid="primaryColumn"><nav><div role="tablist">
+      <div role="presentation"><div role="tab" aria-selected="true">For you</div></div>
+      <div role="presentation"><div role="tab" aria-selected="false">Following</div></div></div></nav>
+    <section role="region"><article data-testid="tweet">Post</article></section></div></main>`,
+};
+
+async function followingOnX(context, popup) {
+  await popup.locator("#parts-x").click();
+  for (const [app, body] of Object.entries(X_HOME)) {
+    await context.route("https://x.com/**", (route) => route.fulfill({ contentType: "text/html", body: `<!doctype html>${body}` }));
+    const page = await context.newPage();
+    // visible the moment a tab is picked, not once things have settled
+    const pick = (index) => page.evaluate((chosen) => {
+      document.querySelectorAll("[role=tab]").forEach((tab, i) => tab.setAttribute("aria-selected", String(i === chosen)));
+      return new Promise((done) => requestAnimationFrame(() => done(document.querySelector("article").checkVisibility())));
+    }, index);
+    await page.goto("https://x.com/home");
+    await page.locator("#anti-scroll-feed-placeholder").waitFor({ state: "visible" });
+    assert.equal(await pick(1), false, `${app}: following is hidden until allowed`);
+    await popup.locator("#part-x-following").uncheck();
+    await page.locator("article").waitFor({ state: "visible" });
+    assert.equal(await page.locator("#anti-scroll-feed-placeholder").count(), 0);
+    assert.equal(await pick(0), false, `${app}: for you stays hidden`);
+    assert.equal(await pick(1), true, `${app}: following is back`);
+    await popup.locator("#part-x-following").check();
+    await page.locator("article").waitFor({ state: "hidden" });
+    await page.close();
+  }
+}
+
 async function main() {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), "anti-scroll-browser-"));
   const extension = path.resolve(__dirname, "..");
@@ -28,7 +65,7 @@ async function main() {
     assert.equal(await page.locator("ytd-rich-grid-renderer").isVisible(), false);
     await page.locator("#anti-scroll-feed-placeholder").waitFor({ state: "visible" });
     await page.evaluate(() => history.pushState({}, "", "/watch?v=fixture"));
-    await page.waitForFunction(() => document.documentElement.dataset.antiScrollEntryPoints === "true");
+    await page.waitForFunction(() => document.documentElement.dataset.antiScrollLinks?.includes("related"));
     assert.equal(await page.locator("ytd-rich-grid-renderer").isVisible(), true);
     assert.equal(await page.locator("#related").isVisible(), false);
     assert.equal(await page.locator("#anti-scroll-feed-placeholder").count(), 0);
@@ -42,17 +79,25 @@ async function main() {
     await page.waitForFunction(() => document.documentElement.dataset.antiScrollFeedSurface === "true");
     await page.evaluate(() => history.pushState({}, "", "/watch?v=fixture"));
     await popup.locator(".sites summary").click();
-    await popup.locator("#mode-youtube").selectOption("full-page");
+    // the test opens the popup in a tab of its own, so no site is expanded for it
+    await popup.locator("#parts-youtube").click();
+    await popup.locator("#part-youtube-whole").check();
     await page.waitForFunction(() => document.documentElement.dataset.antiScrollShield === "true");
-    await popup.locator("#mode-youtube").selectOption("entry-points");
-    await page.waitForFunction(() => document.documentElement.dataset.antiScrollEntryPoints === "true");
+    assert.equal(await popup.locator("#part-youtube-shorts").isDisabled(), true);
+    await popup.locator("#part-youtube-whole").uncheck();
+    await page.waitForFunction(() => document.documentElement.dataset.antiScrollShield !== "true");
     assert.equal(await page.locator("#related").isVisible(), false);
-    assert.equal(await page.locator("ytd-rich-grid-renderer").isVisible(), true);
+    await popup.locator("#part-youtube-related").uncheck();
+    await page.locator("#related").waitFor({ state: "visible" });
+    await page.evaluate(() => history.pushState({}, "", "/"));
+    await page.locator("#anti-scroll-feed-placeholder").waitFor({ state: "visible" });
+    await popup.locator("#part-youtube-home").uncheck();
+    await page.locator("ytd-rich-grid-renderer").waitFor({ state: "visible" });
     assert.equal(await page.locator("#anti-scroll-feed-placeholder").count(), 0);
-    await popup.locator("#mode-youtube").selectOption("off");
-    await page.waitForFunction(() => document.documentElement.dataset.antiScrollFeedSurface !== "true");
-    assert.equal(await page.locator("#related").isVisible(), true);
-    await popup.locator("#mode-youtube").selectOption("");
+    await popup.locator("#part-youtube-home").check();
+    await popup.locator("#part-youtube-related").check();
+    await popup.waitForFunction(() => !document.querySelector("#part-youtube-related").disabled);
+    await followingOnX(context, popup);
     await popup.locator(".sites summary").click();
     await popup.locator(".schedules summary").click();
     await popup.locator("#scheduleOnly").check();
