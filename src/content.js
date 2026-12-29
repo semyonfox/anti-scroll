@@ -216,6 +216,7 @@
         font-size: 18px !important;
         line-height: 1.2 !important;
         letter-spacing: 0 !important;
+        text-align: center !important;
       }
 
       #anti-scroll-shield p {
@@ -270,6 +271,13 @@
       /* bluesky's feed box is as wide as the window with a 600px column inside */
       :root[data-anti-scroll-feed-preset="bluesky"] #anti-scroll-feed-placeholder {
         width: min(400px, calc(100% - 24px)) !important;
+      }
+
+      /* at these widths it moves that column left to fit its sidebar */
+      @media (min-width: 1100px) and (max-width: 1300px) {
+        :root[data-anti-scroll-feed-preset="bluesky"] #anti-scroll-feed-placeholder {
+          transform: translateX(-105px) !important;
+        }
       }
 
       /* and on a phone its tabs float over the top of the feed */
