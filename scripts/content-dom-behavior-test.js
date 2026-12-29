@@ -64,6 +64,7 @@ const context = {
   clearInterval() {},
   addEventListener() {},
 };
+context.window = context;
 context.top = context;
 vm.runInNewContext(source, context, { filename: "content.js" });
 

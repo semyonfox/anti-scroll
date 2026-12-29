@@ -14,6 +14,7 @@ async function runCase(changeBeforeRead, hasNavigation) {
   let onChanged;
   let onMessage;
   const document = {
+    referrer: "https://referrer.test/",
     documentElement: { dataset: {} },
     getElementById() { return null; },
     addEventListener() {},
@@ -53,7 +54,9 @@ async function runCase(changeBeforeRead, hasNavigation) {
     clearTimeout() {},
     addEventListener(name, listener) { events.set(name, listener); },
   };
-  context.top = context;
+  // firefox runs content scripts in a sandbox, so the global is not the window
+  context.window = { location: context.location };
+  context.top = context.window;
   vm.runInNewContext(source, context, { filename: "content.js" });
   assert.equal(typeof onChanged, "function");
   assert.equal(typeof onMessage, "function");
@@ -95,7 +98,7 @@ async function runCase(changeBeforeRead, hasNavigation) {
     const count = matchedUrls.length;
     signals[index]();
     assert.ok(matchedUrls.length > count, "route changes should refresh shield state");
-    assert.equal(matchedUrls.at(-1), context.location.href);
+    assert.equal(matchedUrls.at(-1), context.location.href, "a top page should not fall back to its referrer");
     const updatedCount = matchedUrls.length;
     signals[index]();
     assert.equal(matchedUrls.length, updatedCount, "duplicate signals should not refresh state");
