@@ -34,6 +34,12 @@ Run `pnpm build` to package both browser targets in `dist/`. GitHub Actions
 runs `pnpm verify` and `pnpm build` on every push to `main` and every pull
 request. There are no per-browser branches.
 
+`scripts/package.sh` makes the two store ZIPs and prints their SHA-256 sums. The
+same commit always gives the same bytes. The "Release package" workflow does it
+on GitHub and signs a record of where the ZIPs came from, which
+`gh attestation verify <zip> -R semyonfox/anti-scroll` checks. It only runs when
+started by hand and publishes nothing.
+
 ## What It Does
 
 - Uses three clear modes: off, selected sites, or all sites.
