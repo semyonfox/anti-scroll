@@ -39,6 +39,7 @@ async function main() {
     await page.goto("https://www.youtube.com/");
     await page.waitForFunction(() => document.documentElement.dataset.antiScrollFeedSurface === "true");
     await page.evaluate(() => history.pushState({}, "", "/watch?v=fixture"));
+    await popup.locator(".sites summary").click();
     await popup.locator("#mode-youtube").selectOption("full-page");
     await page.waitForFunction(() => document.documentElement.dataset.antiScrollShield === "true");
     await popup.locator("#mode-youtube").selectOption("entry-points");
@@ -50,6 +51,8 @@ async function main() {
     await page.waitForFunction(() => document.documentElement.dataset.antiScrollFeedSurface !== "true");
     assert.equal(await page.locator("#related").isVisible(), true);
     await popup.locator("#mode-youtube").selectOption("");
+    await popup.locator(".sites summary").click();
+    await popup.locator(".schedules summary").click();
     await popup.locator("#scheduleOnly").check();
     await popup.waitForFunction(async () => (await chrome.storage.sync.get("antiScrollSettings")).antiScrollSettings.scheduleOnly === true);
     await page.goto("https://www.youtube.com/");
@@ -88,7 +91,7 @@ async function main() {
     for (const colourScheme of ["light", "dark"]) {
       await popup.emulateMedia({ colorScheme: colourScheme });
       await popup.setViewportSize({ width: 380, height: 850 });
-      await popup.screenshot({ path: `/tmp/anti-scroll-modes-${colourScheme}.png`, fullPage: true });
+      await popup.screenshot({ path: path.join(profile, `anti-scroll-modes-${colourScheme}.png`), fullPage: true });
     }
     await popup.locator("[data-remove-schedule='1']").click();
     await popup.waitForFunction(async () => (await chrome.storage.sync.get("antiScrollSettings")).antiScrollSettings.schedules.length === 1);
@@ -101,6 +104,11 @@ async function main() {
     await popup.waitForFunction(async () => (await chrome.storage.sync.get("antiScrollSettings")).antiScrollSettings.activeUntil > Date.now());
     assert.equal(await popup.locator("#scheduleOnly").isChecked(), false);
     await page.waitForFunction(() => document.documentElement.dataset.antiScrollFeedSurface === "true");
+    const endTime = await worker.evaluate(async () => (await chrome.storage.sync.get("antiScrollSettings")).antiScrollSettings.activeUntil);
+    await popup.locator("#extendTimer").focus();
+    await popup.keyboard.press("Enter");
+    await popup.waitForFunction(async (expected) => (await chrome.storage.sync.get("antiScrollSettings")).antiScrollSettings.activeUntil === expected, endTime + 600000);
+    assert.equal(await popup.locator("#scheduleOnly").isChecked(), false);
     await popup.locator("#clearTimer").click();
     await popup.waitForFunction(async () => (await chrome.storage.sync.get("antiScrollSettings")).antiScrollSettings.activeUntil === null);
     await worker.evaluate(async () => {
@@ -115,6 +123,7 @@ async function main() {
     await page.evaluate(() => window.scrollTo(0, 500));
     assert.equal(await page.evaluate(() => window.scrollY), 500);
     await worker.evaluate(() => chrome.storage.local.set({ antiScrollAnalytics: { total: 4, bySite: {}, byDomain: {}, lastAt: Date.now() } }));
+    await popup.locator(".analytics summary").click();
     await popup.locator("#resetStats").click();
     await popup.waitForFunction(async () => (await chrome.storage.local.get("antiScrollAnalytics")).antiScrollAnalytics.total === 0);
     console.log("browser extension behaviour ok");

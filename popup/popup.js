@@ -4,6 +4,8 @@
   const config = root.AntiScrollConfig;
   const api = config.getApi();
   const PAUSE_MINUTES = 15;
+  const EXTENSION_MINUTES = 10;
+  const MAX_TIMER_MINUTES = 1440;
 
   const state = {
     settings: config.DEFAULT_SETTINGS,
@@ -149,7 +151,8 @@
             (button) => (removeDomain && button.dataset.removeDomain === removeDomain) ||
               (addDomain && button.dataset.addDomain === addDomain),
           );
-        (target || elements.siteSearch).focus?.({ preventScroll: true });
+        const next = target?.hidden && focusId === "clearTimer" ? elements.startTimer : target;
+        (next || elements.siteSearch).focus?.({ preventScroll: true });
       }
     }
   }
@@ -295,6 +298,12 @@
       return;
     }
 
+    if (!canUseCurrentHost()) {
+      elements.statusPill.textContent = "No site";
+      elements.currentStatus.textContent = "Choose sites below or open a web page.";
+      return;
+    }
+
     if (match?.reason === "outside-schedule") {
       elements.statusPill.textContent = "Off";
       elements.currentStatus.textContent = "Outside focus windows";
@@ -327,32 +336,34 @@
           ? "All sites are blocked"
           : ["custom", "full-page"].includes(match.type)
             ? "This site is blocked"
-            : match.type === "entry-points" ? "Feed entry points are hidden" : "Feed area is hidden";
+            : match.type === "entry-points" ? "Hiding links to feeds" : "Feed blocking is on";
       return;
     }
 
     if (match?.selected && match.reason === "not-feed-like") {
       elements.statusPill.textContent = "Selected";
       elements.statusPill.classList.add("selected");
-      elements.currentStatus.textContent = "This page is allowed; its feed routes stay blocked";
+      elements.currentStatus.textContent = "Page allowed. Feeds stay blocked.";
       return;
     }
 
-    elements.statusPill.textContent =
-      state.settings.mode === config.MODES.ALL ? "All sites" : "Selected";
+    elements.statusPill.textContent = "Allowed";
     elements.statusPill.classList.add("selected");
-    elements.currentStatus.textContent =
-      match?.reason === "messaging-page"
-        ? "Messages are allowed"
-        : "This page is allowed";
+    elements.currentStatus.textContent = match?.reason === "messaging-page"
+      ? "Messages are allowed"
+      : match?.reason === "site-off" ? "This preset is set to Off" : "This page is allowed";
   }
 
   function renderModes() {
+    const selected = config.PRESETS.filter((site) => state.settings.presets[site.id]).length +
+      state.settings.customDomains.length;
+    elements.siteCount.textContent = `${selected} selected`;
     elements.modeHint.textContent = state.settings.mode === config.MODES.ALL
-      ? "All sites are blocked. You can still type in fields when allowed. Site selections do not limit this mode."
+      ? "Applies to every site, including those outside your list."
       : state.settings.mode === config.MODES.DISABLED
-        ? "Blocking is off. Your site selections are kept for next time."
-        : "Presets hide feeds; custom domains block the whole site.";
+        ? "Your site choices are saved for next time."
+        : selected ? "Presets target feeds by default. Custom sites block the whole page."
+          : "Choose sites below to start blocking.";
     for (const button of [
       elements.modeDisabled,
       elements.modeSelected,
@@ -366,6 +377,9 @@
 
   function renderSchedules() {
     const schedule = config.getScheduleState(state.settings);
+    const count = state.settings.schedules.length;
+    elements.windowCount.textContent = state.settings.scheduleOnly
+      ? "Schedule only" : count ? `${count} saved` : "None";
     elements.scheduleStatus.textContent = state.settings.mode === config.MODES.DISABLED
       ? "Off overrides focus windows"
       : schedule.active ? "Focus window active"
@@ -408,29 +422,49 @@
     await saveSettings({ ...state.settings, schedules: [...state.settings.schedules, window] });
   }
 
+  function timerExtension(now) {
+    const { activeUntil, mode, scheduleOnly } = state.settings;
+    if (mode === config.MODES.DISABLED || scheduleOnly || !activeUntil || activeUntil <= now) {
+      return null;
+    }
+    const next = activeUntil + EXTENSION_MINUTES * 60000;
+    return next <= now + MAX_TIMER_MINUTES * 60000 ? next : null;
+  }
+
   function renderTimer() {
     renderSchedules();
-    const activeUntil = state.settings.activeUntil;
-    if (state.settings.scheduleOnly) {
-      elements.timerStatus.textContent = "Schedule only. Start a timer to switch to timed blocking.";
-      elements.clearTimer.disabled = !activeUntil;
-      return;
-    }
-    if (activeUntil && activeUntil > Date.now()) {
-      elements.timerStatus.textContent = `Running until ${formatTime(activeUntil)}`;
-      elements.clearTimer.disabled = false;
-      return;
-    }
-
-    elements.timerStatus.textContent = activeUntil
-      ? config.getScheduleState(state.settings).active && state.settings.mode !== config.MODES.DISABLED
-        ? "Timer ended. Focus window keeps blocking." : "Timer ended"
-      : state.settings.mode === config.MODES.DISABLED ? "Start also turns on Selected sites mode" : "No time limit. Blocking stays on until you turn it off.";
+    const { activeUntil, mode, scheduleOnly } = state.settings;
+    const now = Date.now();
+    const off = mode === config.MODES.DISABLED;
+    const running = !off && !scheduleOnly && activeUntil > now;
+    elements.startTimer.textContent = running ? "Restart timer" : "Start timer";
+    elements.clearTimer.hidden = !activeUntil;
     elements.clearTimer.disabled = !activeUntil;
+    elements.extendTimer.hidden = !running;
+    elements.extendTimer.disabled = !timerExtension(now);
+    if (off) {
+      elements.timerStatus.textContent = scheduleOnly
+        ? "Starting a timer enables Selected sites and turns off Schedule only."
+        : "Starting a timer turns on Selected sites.";
+    } else if (scheduleOnly) {
+      elements.timerStatus.textContent = "Schedule only. Starting a timer switches this off.";
+    } else if (running) {
+      const tomorrow = new Date(activeUntil).toDateString() !== new Date(now).toDateString();
+      const limit = elements.extendTimer.disabled ? " Limit of 24 hours." : "";
+      elements.timerStatus.textContent = `Running until ${formatTime(activeUntil)}${tomorrow ? " tomorrow" : ""}.${limit}`;
+    } else if (activeUntil) {
+      elements.timerStatus.textContent = config.getScheduleState(state.settings).active
+        ? "Timer ended. A focus window is active." : "Timer ended.";
+    } else {
+      elements.timerStatus.textContent = state.settings.schedules.length
+        ? "No timer set. Focus windows still apply."
+        : "No time limit. Start a timer to set one.";
+    }
   }
 
   function renderCurrentButton() {
-    elements.toggleCurrent.disabled = !canUseCurrentHost();
+    elements.toggleCurrent.hidden = !canUseCurrentHost() || state.settings.mode === config.MODES.ALL;
+    elements.toggleCurrent.disabled = elements.toggleCurrent.hidden;
     elements.toggleCurrent.textContent = isCurrentSelected()
       ? "Remove site"
       : "Add site";
@@ -445,6 +479,7 @@
       state.settings.mode !== config.MODES.DISABLED &&
       (state.settings.mode === config.MODES.ALL || isCurrentSelected());
 
+    elements.pauseCurrent.hidden = !canPause;
     elements.pauseCurrent.disabled = !canPause;
     elements.pauseCurrent.textContent = pausedUntil
       ? "Resume"
@@ -585,7 +620,7 @@
       elements[id].disabled = unavailable;
     }
     for (const control of elements.siteList.querySelectorAll?.("input, button, select") || []) control.disabled = unavailable;
-    if (unavailable) for (const id of ["clearTimer", "pauseCurrent", "toggleCurrent", "grantMissingPermission"]) elements[id].disabled = true;
+    if (unavailable) for (const id of ["clearTimer", "extendTimer", "pauseCurrent", "toggleCurrent", "grantMissingPermission"]) elements[id].disabled = true;
     for (const container of [elements.scheduleDays, elements.scheduleList]) {
       for (const control of container.querySelectorAll?.("input, button") || []) control.disabled = unavailable;
     }
@@ -711,7 +746,7 @@
 
   async function startTimer() {
     const minutes = Number(elements.durationMinutes.value);
-    const valid = Number.isInteger(minutes) && minutes >= 1 && minutes <= 1440;
+    const valid = Number.isInteger(minutes) && minutes >= 1 && minutes <= MAX_TIMER_MINUTES;
     elements.durationMinutes.setAttribute("aria-invalid", String(!valid));
     if (!valid) {
       state.actionError = "Enter a whole number of minutes between 1 and 1440.";
@@ -729,6 +764,16 @@
       scheduleOnly: false,
       activeUntil: Date.now() + minutes * 60 * 1000,
     });
+  }
+
+  async function extendTimer() {
+    const activeUntil = timerExtension(Date.now());
+    if (!activeUntil) {
+      renderTimer();
+      renderFeedback();
+      return;
+    }
+    await saveSettings({ ...state.settings, activeUntil });
   }
 
   async function clearTimer() {
@@ -1000,6 +1045,9 @@
       "startTimer",
       "clearTimer",
       "timerStatus",
+      "extendTimer",
+      "siteCount",
+      "windowCount",
       "currentStatus",
       "grantMissingPermission",
       "pauseCurrent",
@@ -1053,6 +1101,7 @@
       await startTimer();
     });
     elements.clearTimer.addEventListener("click", clearTimer);
+    elements.extendTimer.addEventListener("click", extendTimer);
     elements.grantMissingPermission.addEventListener(
       "click",
       grantMissingPermission,

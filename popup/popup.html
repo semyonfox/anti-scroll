@@ -9,53 +9,84 @@
   <body>
     <main class="shell">
       <header class="topbar">
-        <div class="topbar-text">
-          <h1>Anti Scroll</h1>
-          <p id="currentHost" class="muted">Checking tab&hellip;</p>
-        </div>
-        <span id="statusPill" class="pill">Off</span>
+        <h1>Anti Scroll</h1>
+        <span id="statusPill" class="pill">Loading</span>
       </header>
 
-      <section class="card mode-row" role="group" aria-label="Blocking mode">
+      <section class="current" aria-label="Current site">
+        <div class="landscape">
+          <div>
+            <h2 id="currentHost">Checking tab…</h2>
+            <p id="currentStatus" role="status">Loading saved settings</p>
+          </div>
+          <img src="headland.svg" alt="" width="172" height="108">
+        </div>
+        <div class="current-actions">
+          <button id="grantMissingPermission" type="button" hidden>Grant permission</button>
+          <button id="pauseCurrent" type="button">Pause 15 min</button>
+          <button id="toggleCurrent" type="button">Add site</button>
+        </div>
+      </section>
+
+      <section class="mode-row" role="group" aria-label="Blocking mode">
         <button id="modeDisabled" type="button" data-mode="disabled" aria-pressed="false">Off</button>
         <button id="modeSelected" type="button" data-mode="selected" aria-pressed="false">Selected sites</button>
         <button id="modeAll" type="button" data-mode="all" aria-pressed="false">All sites</button>
       </section>
-      <section class="card options">
-        <label><input id="scheduleOnly" type="checkbox" aria-describedby="scheduleOnlyHint">Schedule only</label>
-        <p id="scheduleOnlyHint" class="hint">Shields stay off outside focus windows. Off and site pauses still take priority.</p>
-      </section>
-      <p id="modeHint" class="hint">Presets hide feeds; custom domains block the whole site.</p>
+      <p id="modeHint" class="hint"></p>
       <div class="feedback">
         <p id="actionMessage" role="alert" aria-atomic="true"></p>
         <p id="actionFeedback" role="status" aria-atomic="true"></p>
         <button id="retryLoad" type="button" hidden>Retry loading settings</button>
       </div>
 
-      <section class="card timer-card" aria-label="Timer">
+      <section class="timer" aria-labelledby="timerLabel">
+        <h2 id="timerLabel">Focus timer</h2>
+        <p id="timerStatus" class="hint" role="status"></p>
         <div class="timer-row">
-          <label for="durationMinutes">Run for <span class="sr-only">minutes</span></label>
-          <input
-            id="durationMinutes"
-            type="number"
-            inputmode="numeric"
-            min="1"
-            max="1440"
-            step="1"
-            value="30"
-            aria-describedby="timerStatus actionMessage"
-          >
-          <span class="unit">min</span>
-          <button id="startTimer" class="primary" type="button">Start</button>
-          <button id="clearTimer" class="plain" type="button">No limit</button>
+          <label for="durationMinutes">
+            <input id="durationMinutes" type="number" inputmode="numeric" min="1" max="1440"
+              step="1" value="30" aria-describedby="timerStatus actionMessage">
+            <span>minutes</span>
+          </label>
+          <button id="startTimer" class="primary" type="button">Start timer</button>
         </div>
-        <p id="timerStatus" class="timer-status" role="status">No timer set</p>
+        <div class="timer-actions">
+          <button id="extendTimer" type="button" hidden>Add 10 min</button>
+          <button id="clearTimer" type="button" hidden>Remove limit</button>
+        </div>
       </section>
 
-      <section class="card schedules" aria-labelledby="schedulesLabel">
-        <h2 id="schedulesLabel">Focus windows</h2>
+      <details class="sites">
+        <summary id="sitesLabel">Sites <span id="siteCount"></span></summary>
+        <div class="sites-actions">
+          <button id="selectAll" class="plain" type="button">Select all presets</button>
+          <button id="clearSelected" class="plain" type="button">Remove all sites</button>
+        </div>
+        <div class="sites-search">
+          <input
+            id="siteSearch"
+            type="search"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="Search or type a domain"
+            aria-label="Search sites or type a domain to add"
+            aria-controls="siteList"
+            aria-describedby="searchHelp actionMessage"
+          >
+        </div>
+        <p id="searchHelp" class="hint">Press Enter to add a domain such as example.com. Custom domains block the whole site.</p>
+        <p id="searchResults" class="sr-only" role="status" aria-atomic="true"></p>
+        <div id="siteList" class="site-list" role="list" aria-labelledby="sitesLabel"></div>
+      </details>
+
+      <details class="schedules">
+        <summary>Focus windows <span id="windowCount"></span></summary>
         <p id="scheduleStatus" role="status"></p>
-        <p class="hint">Local time. Check Schedule only to keep shields off outside windows. Off and site pauses always win.</p>
+        <div class="options">
+          <label><input id="scheduleOnly" type="checkbox" aria-describedby="scheduleOnlyHint">Schedule only</label>
+        </div>
+        <p id="scheduleOnlyHint" class="hint">Only block during a window, in local time. Off and site pauses take priority.</p>
         <fieldset id="scheduleDays">
           <legend>Repeat on</legend>
           <label><input type="checkbox" value="1" checked>Mon</label>
@@ -72,74 +103,37 @@
           <button id="addSchedule" type="button">Add window</button>
         </div>
         <div id="scheduleList"></div>
-      </section>
+      </details>
 
-      <section class="card current-row" aria-label="Current site">
-        <span id="currentStatus" role="status">This page is allowed</span>
-        <div class="current-actions">
-          <button id="grantMissingPermission" class="plain" type="button" hidden>Grant permission</button>
-          <button id="pauseCurrent" class="plain" type="button">Pause 15 min</button>
-          <button id="toggleCurrent" type="button">Add site</button>
-        </div>
-      </section>
+      <details>
+        <summary>Options and privacy</summary>
+        <section class="options" aria-label="Options">
+          <label>
+            <input id="strictFeeds" type="checkbox">
+            <span>Hide feeds</span>
+          </label>
+          <label>
+            <input id="allowEditableFields" type="checkbox">
+            <span>Allow typing in fields</span>
+          </label>
+          <label>
+            <input id="allowMessagingPages" type="checkbox">
+            <span>Allow messages</span>
+          </label>
+        </section>
 
-      <section class="card sites" aria-label="Sites">
-        <div class="sites-head">
-          <h2 id="sitesLabel">Sites</h2>
-          <div class="sites-actions">
-            <button id="selectAll" class="plain" type="button">Select all presets</button>
-            <button id="clearSelected" class="plain" type="button">Remove all sites</button>
-          </div>
-        </div>
-        <div class="sites-search">
-          <input
-            id="siteSearch"
-            type="search"
-            autocomplete="off"
-            spellcheck="false"
-            placeholder="Search or type a domain"
-            aria-label="Search sites or type a domain to add"
-            aria-controls="siteList"
-            aria-describedby="searchHelp actionMessage"
-          >
-        </div>
-        <p id="searchHelp" class="hint">Choose sites for Selected sites mode. Enter a domain such as example.com to add it.</p>
-        <p id="searchResults" class="sr-only" role="status" aria-atomic="true"></p>
-        <div id="siteList" class="site-list" role="list" aria-labelledby="sitesLabel"></div>
-      </section>
+        <section class="options" aria-label="Privacy">
+          <label><input id="anonymousTelemetryEnabled" type="checkbox" aria-describedby="privacyHint"><span>Share anonymous diagnostics</span></label>
+          <p id="privacyHint" class="hint">Off until a self-hosted endpoint is configured. Only screen counts and fixed error categories are shared. Browsing history stays private.</p>
+        </section>
+      </details>
 
-      <section class="card options" aria-label="Privacy">
-        <label><input id="anonymousTelemetryEnabled" type="checkbox" aria-describedby="privacyHint"><span>Share anonymous diagnostics</span></label>
-        <p id="privacyHint" class="hint">Off until a self-hosted endpoint is configured. Only screen counts and fixed error categories; no browsing history or visitor tracking.</p>
-      </section>
-
-      <section class="card options" aria-label="Options">
-        <label>
-          <input id="strictFeeds" type="checkbox">
-          <span>Hide feeds</span>
-        </label>
-        <label>
-          <input id="allowEditableFields" type="checkbox">
-          <span>Allow typing in fields</span>
-        </label>
-        <label>
-          <input id="allowMessagingPages" type="checkbox">
-          <span>Allow messages</span>
-        </label>
-      </section>
-
-      <section class="card analytics" aria-labelledby="analyticsLabel">
-        <div class="analytics-head">
-          <h2 id="analyticsLabel">Local activity</h2>
-          <span id="analyticsLastAt" class="analytics-last-at">No blocked activity yet</span>
-        </div>
+      <details class="analytics">
+        <summary>Local activity <span id="attemptTotal" class="stat">0 blocked</span></summary>
+        <p id="analyticsLastAt" class="hint">No blocked activity yet</p>
         <div id="analyticsBreakdown" class="analytics-breakdown" aria-live="polite"></div>
-      </section>
-
-      <footer class="footer">
-        <span id="attemptTotal" class="stat">0 blocked</span>
         <button id="resetStats" class="plain" type="button">Reset local activity</button>
-      </footer>
+      </details>
     </main>
 
     <script src="../src/constants.js"></script>
