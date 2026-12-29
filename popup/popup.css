@@ -102,7 +102,8 @@ h1 {
 .pill.blocked, .pill.selected { color: var(--accent); }
 .current-site { padding: 14px; border-radius: 14px; background: var(--mint); }
 #currentHost { font-size: 20px; letter-spacing: -0.03em; line-height: 1.2; }
-#currentStatus { margin-top: 5px; font-size: 13px; line-height: 1.4; }
+.current-line { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; margin-top: 5px; font-size: 13px; line-height: 1.4; }
+.current-line a { color: var(--accent); font-weight: 600; text-underline-offset: 3px; }
 .current-actions { flex-wrap: wrap; margin-top: 10px; }
 .current-actions:not(:has(button:not([hidden]))) { display: none; }
 .current-actions button { flex: 1 1 120px; }

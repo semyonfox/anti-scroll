@@ -477,6 +477,17 @@
       : "Add site";
   }
 
+  // fills in github's form, so you see the site name before anything is sent
+  function renderReportLink() {
+    const blocking = state.settings.mode === config.MODES.SELECTED && isCurrentSelected() && !currentPausedUntil();
+    elements.reportSite.hidden = !canUseCurrentHost() || !blocking;
+    if (elements.reportSite.hidden) return;
+    const report = new URL("https://github.com/semyonfox/anti-scroll/issues/new");
+    report.searchParams.set("title", `Feed still showing on ${currentHost()}`);
+    report.searchParams.set("body", `What I saw:\n\n\nAnti Scroll ${api.runtime.getManifest?.().version ?? ""}\n${root.navigator?.userAgent ?? ""}`);
+    elements.reportSite.href = report.href;
+  }
+
   function renderPauseButton() {
     const pausedUntil = currentPausedUntil();
     const canPause =
@@ -756,6 +767,7 @@
     renderTimer();
     renderCurrentButton();
     renderPauseButton();
+    renderReportLink();
     renderPermissionButton();
     renderSiteList();
     renderOptions();
@@ -1110,6 +1122,7 @@
       "analyticsBreakdown",
       "attemptTotal",
       "resetStats",
+      "reportSite",
       "modeHint",
       "actionMessage",
       "actionFeedback",
