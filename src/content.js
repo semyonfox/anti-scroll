@@ -858,6 +858,8 @@
       placeholder.setAttribute("role", "status");
       placeholder.setAttribute("aria-live", "polite");
       placeholder.setAttribute("tabindex", "-1");
+      // a hidden feed never locks the page, so there is no blocked scroll to count
+      reportAttempt();
     }
 
     if (!placeholder.firstChild) {
@@ -1193,8 +1195,6 @@
   }
 
   function shouldAllowEvent(event) {
-    if (isShieldTarget(event.target)) return true;
-
     if (!locked || !activeMatch) {
       return true;
     }
@@ -1232,6 +1232,14 @@
 
   function blockEvent(event) {
     if (shouldAllowEvent(event)) {
+      return;
+    }
+
+    if (isShieldTarget(event.target)) {
+      // the cover takes every scroll meant for the page, so count it here
+      // unless the cover itself is too tall for the window and can scroll
+      const shield = document.getElementById("anti-scroll-shield");
+      if (shield.scrollHeight <= shield.clientHeight) reportAttempt();
       return;
     }
 
