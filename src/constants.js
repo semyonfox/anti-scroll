@@ -162,6 +162,8 @@
       // the login panel is an article too, but only posts have these
       "main article:has(time, header, video, a[href*='/p/'], a[href*='/reel/'])",
       "div:has(> [data-polaris-grid-row])",
+      // floats over the end of the grid, so over the notice. a "Show more posts" button, or a sign-up panel on phones
+      "div:has(> div > div > [data-polaris-grid-row]) + div",
       "main a[href*='/p/']",
       "main a[href*='/reel/']",
       "main div[role='presentation']:has(a[href^='/p/'])",
