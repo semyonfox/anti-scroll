@@ -1,0 +1,58 @@
+name: Release package
+
+# only runs when someone starts it. it builds, checks and signs the packages, and publishes nothing
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm verify
+      - run: scripts/package.sh
+      - run: pnpm dlx web-ext@10.10.0 lint --source-dir dist/firefox --warnings-as-errors
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: dist/*.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: store-packages
+          path: dist/*.zip
+          if-no-files-found: error
+
+  # stays off until the repository variable FIREFOX_SIGNING is "on" and the first version was listed by hand
+  firefox:
+    needs: package
+    if: vars.FIREFOX_SIGNING == 'on'
+    runs-on: ubuntu-latest
+    environment: firefox-store
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: node scripts/build-extension.js firefox
+      - run: pnpm dlx web-ext@10.10.0 sign --channel listed --source-dir dist/firefox --approval-timeout 0
+        env:
+          WEB_EXT_API_KEY: ${{ secrets.AMO_JWT_ISSUER }}
+          WEB_EXT_API_SECRET: ${{ secrets.AMO_JWT_SECRET }}
