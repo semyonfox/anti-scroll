@@ -48,14 +48,13 @@ started by hand and publishes nothing.
 - Uses HTTPS-only static access for presets; custom domains and all-sites mode request optional HTTP/HTTPS access when enabled.
 - Lets you pause the current selected site for 15 minutes without turning the extension off.
 - Hides the feed area on known feed routes such as X home, Instagram/Reels, YouTube Shorts, TikTok, Reddit feeds, LinkedIn feed, Facebook watch/feed, and Threads.
-- Includes additional opt-in feed presets for Bluesky, Twitch, Substack, GitHub, and Hacker News.
+- Covers Bluesky from the start, with opt-in presets for Twitch, Substack, GitHub, and Hacker News.
 - Hides common feed entry points and recommendation surfaces such as Shorts/Reels links, suggested sidebars, recent posts, and end-screen recommendations where selectors are known.
 - Leaves normal scrolling alone on pages that are not shielded.
 - Uses narrow feed selectors and fails open if a page changes, instead of hiding the whole page by accident.
 - Allows typing fields by default.
 - Allows common DM/messaging pages by default.
 - Tracks blocked attempts locally only, with a per-site and per-domain breakdown in the popup.
-- Has an opt-in "Share anonymous diagnostics" toggle. It stays disabled because no collector endpoint is configured in `src/telemetry.js`, so nothing is sent.
 - Research notes and source links for comparable extensions are in `RESEARCH.md`.
 - Selector update steps and review checklist are in `SELECTOR_MAINTENANCE.md`.
 

@@ -103,7 +103,7 @@
       </details>
 
       <details>
-        <summary>Options and privacy</summary>
+        <summary>Options</summary>
         <section class="options" aria-label="Options">
           <label>
             <input id="strictFeeds" type="checkbox">
@@ -118,11 +118,6 @@
             <span>Allow messages</span>
           </label>
         </section>
-
-        <section class="options" aria-label="Privacy">
-          <label><input id="anonymousTelemetryEnabled" type="checkbox" aria-describedby="privacyHint"><span>Share anonymous diagnostics</span></label>
-          <p id="privacyHint" class="hint">Off until a self-hosted endpoint is configured. Only screen counts and fixed error categories are shared. Browsing history stays private.</p>
-        </section>
       </details>
 
       <details class="analytics">
@@ -134,7 +129,6 @@
     </main>
 
     <script src="../src/constants.js"></script>
-    <script src="../src/telemetry.js"></script>
     <script src="popup.js"></script>
   </body>
 </html>
