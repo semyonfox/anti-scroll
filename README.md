@@ -84,7 +84,8 @@ Firefox extension loading is checked manually for now.
 ## Per-site modes
 
 Each preset row has a mode selector. Default keeps the existing feed behaviour
-and respects Hide feeds. Feed explicitly hides known feed routes. Full page
+and respects Hide feeds. On a YouTube video, Default also hides the list of
+what to watch next. Feed explicitly hides known feed routes. Full page
 blocks every route except allowed messaging pages. Entry points hides only
 known navigation links and recommendation surfaces on any route, without a
 page lock or placeholder. Off allows that preset. Presets still need to be

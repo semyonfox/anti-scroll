@@ -28,8 +28,10 @@ async function main() {
     assert.equal(await page.locator("ytd-rich-grid-renderer").isVisible(), false);
     await page.locator("#anti-scroll-feed-placeholder").waitFor({ state: "visible" });
     await page.evaluate(() => history.pushState({}, "", "/watch?v=fixture"));
-    await page.waitForFunction(() => document.documentElement.dataset.antiScrollFeedSurface !== "true");
+    await page.waitForFunction(() => document.documentElement.dataset.antiScrollEntryPoints === "true");
     assert.equal(await page.locator("ytd-rich-grid-renderer").isVisible(), true);
+    assert.equal(await page.locator("#related").isVisible(), false);
+    assert.equal(await page.locator("#anti-scroll-feed-placeholder").count(), 0);
 
     const popup = await context.newPage();
     await popup.goto(`chrome-extension://${id}/popup/popup.html`);
