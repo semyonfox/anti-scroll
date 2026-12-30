@@ -50,4 +50,4 @@ Checked on 2026-06-10.
 - Keep feed hiding narrow and fail-open.
 - Improve selectors for entry points and sidebars where they are clearly scroll-loop surfaces.
 
-Since this research, the per-site pause, per-site modes (feed, full page, entry points), recurring focus windows and schedule-only blocking have shipped. Route changes now use Navigation API events, with a slow URL check only as a fallback. The 12-hour delay on loosening changes is still not in `main`.
+Since this research, the per-site pause, per-part switches for each site, recurring focus windows and schedule-only blocking have shipped. Route changes now use Navigation API events, with a slow URL check only as a fallback. The 12-hour delay on loosening changes is still not in `main`.

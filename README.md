@@ -52,8 +52,7 @@ started by hand and publishes nothing.
 - Hides common feed entry points and recommendation surfaces such as Shorts/Reels links, suggested sidebars, recent posts, and end-screen recommendations where selectors are known.
 - Leaves normal scrolling alone on pages that are not shielded.
 - Uses narrow feed selectors and fails open if a page changes, instead of hiding the whole page by accident.
-- Allows typing fields by default.
-- Allows common DM/messaging pages by default.
+- Leaves messages, single posts, long videos, profiles and connections alone.
 - Tracks blocked attempts locally only, with a per-site and per-domain breakdown in the popup.
 - Research notes and source links for comparable extensions are in `RESEARCH.md`.
 - Selector update steps and review checklist are in `SELECTOR_MAINTENANCE.md`.
@@ -81,18 +80,36 @@ page staying usable, Off/Selected/All mode changes, a five-minute timer,
 custom-domain permission grant and removal, typing, and activity reset.
 Firefox extension loading is checked manually for now.
 
-## Per-site modes
+## What each site hides
 
-Each preset row has a mode selector. Default keeps the existing feed behaviour
-and respects Hide feeds. On a YouTube video, Default also hides the list of
-what to watch next. Feed explicitly hides known feed routes. Full page
-blocks every route except allowed messaging pages. Entry points hides only
-known navigation links and recommendation surfaces on any route, without a
-page lock or placeholder. Off allows that preset. Presets still need to be
-selected, and All sites mode still blocks every site.
+Open Sites in the popup and press Choose beside a site to switch its parts one
+by one. The site you're on is already open. A ticked part is hidden.
 
-Custom domains keep full-page blocking. Sites without known entry-point
-selectors fail open in Entry points mode.
+| Site | Hidden unless you untick it | Shown unless you tick it |
+|---|---|---|
+| Reddit | Home and Popular, communities | Posts on profiles |
+| YouTube | Home feed, Subscriptions, Shorts, recommendations beside videos | Search results |
+| Instagram | Home feed, Following feed, Reels, Explore | Posts on profiles |
+| TikTok | For You and Following, Explore | |
+| X | For you, Following, Explore and trends, notifications | Posts on profiles |
+| Facebook | Home feed, Feeds tab, Video and Reels, groups | Posts on profiles |
+| LinkedIn | Home feed | |
+| Threads | For you, Following | Posts on profiles |
+| Bluesky | Discover and other feeds, Following | |
+| Twitch | Front page, suggested channels | |
+| Substack, GitHub, Hacker News | Home feed or story lists | |
+
+Untick Following to keep the accounts you follow while the recommended feed
+stays hidden. X ranks its Following tab by default, and has its own menu there
+to sort by newest.
+
+Every site also has The whole site, which blocks all of it except messages.
+Messages, single posts, long videos, profiles and connections are never hidden
+otherwise. All sites mode still blocks every page, and custom domains block the
+whole site.
+
+Parts are listed in `SITE_PARTS` in `src/constants.js`, and `pageParts()` says
+which part an address belongs to.
 
 ## Recurring focus windows
 

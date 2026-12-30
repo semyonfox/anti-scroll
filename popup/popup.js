@@ -14,6 +14,7 @@
     tab: null,
     tabMatch: null,
     query: "",
+    openSite: "",
     saveError: false,
     loadError: false,
     loading: true,
@@ -224,7 +225,9 @@
         type: "preset",
         id: preset.id,
         label: preset.label,
-        detail: preset.domains.join(", "),
+        detail: state.settings.presets[preset.id] === false
+          ? preset.domains.join(", ") : hiddenSummary(preset.id),
+        search: preset.domains.join(" "),
         selected: state.settings.presets[preset.id] !== false,
       })),
       ...state.settings.customDomains.map((domain) => ({
@@ -237,11 +240,13 @@
     ];
 
     if (!query) {
-      return items;
+      // the site you're on is the one you most likely want to change
+      const current = currentPreset()?.id;
+      return items.sort((a, b) => (b.id === current) - (a.id === current));
     }
 
     return items.filter((item) =>
-      `${item.label} ${item.detail}`.toLowerCase().includes(query),
+      `${item.label} ${item.search || ""}`.toLowerCase().includes(query),
     );
   }
 
@@ -332,31 +337,17 @@
       return;
     }
 
-    if (match?.reason === "recommendations") {
-      elements.statusPill.textContent = "Feed";
+    if (match?.active && match.type !== "entry-points") {
+      const blocked = ["custom", "full-page"].includes(match.type);
+      elements.statusPill.textContent = match.type === "all" ? "All sites" : blocked ? "Blocked" : "Feed";
       elements.statusPill.classList.add("blocked");
-      elements.currentStatus.textContent = "Video open, recommendations hidden";
+      elements.currentStatus.textContent = match.type === "all"
+        ? "All sites are blocked"
+        : blocked ? "This site is blocked" : "Feed blocking is on";
       return;
     }
 
-    if (match?.active) {
-      elements.statusPill.textContent =
-        match.type === "all"
-          ? "All sites"
-          : ["custom", "full-page"].includes(match.type)
-            ? "Blocked"
-            : match.type === "entry-points" ? "Entry points" : "Feed";
-      elements.statusPill.classList.add("blocked");
-      elements.currentStatus.textContent =
-        match.type === "all"
-          ? "All sites are blocked"
-          : ["custom", "full-page"].includes(match.type)
-            ? "This site is blocked"
-            : match.type === "entry-points" ? "Hiding links to feeds" : "Feed blocking is on";
-      return;
-    }
-
-    if (match?.selected && match.reason === "not-feed-like") {
+    if (match?.selected) {
       elements.statusPill.textContent = "Selected";
       elements.statusPill.classList.add("selected");
       elements.currentStatus.textContent = "Page allowed. Feeds stay blocked.";
@@ -367,7 +358,7 @@
     elements.statusPill.classList.add("selected");
     elements.currentStatus.textContent = match?.reason === "messaging-page"
       ? "Messages are allowed"
-      : match?.reason === "site-off" ? "This preset is set to Off" : "This page is allowed";
+      : "This page is allowed";
   }
 
   function renderModes() {
@@ -486,6 +477,17 @@
       : "Add site";
   }
 
+  // fills in github's form, so you see the site name before anything is sent
+  function renderReportLink() {
+    const blocking = state.settings.mode === config.MODES.SELECTED && isCurrentSelected() && !currentPausedUntil();
+    elements.reportSite.hidden = !canUseCurrentHost() || !blocking;
+    if (elements.reportSite.hidden) return;
+    const report = new URL("https://github.com/semyonfox/anti-scroll/issues/new");
+    report.searchParams.set("title", `Feed still showing on ${currentHost()}`);
+    report.searchParams.set("body", `What I saw:\n\n\nAnti Scroll ${api.runtime.getManifest?.().version ?? ""}\n${root.navigator?.userAgent ?? ""}`);
+    elements.reportSite.href = report.href;
+  }
+
   function renderPauseButton() {
     const pausedUntil = currentPausedUntil();
     const canPause =
@@ -534,7 +536,8 @@
     text.className = "site-label";
     text.htmlFor = checkboxId;
     title.textContent = item.label;
-    detail.textContent = item.detail;
+    // the open list says the same thing
+    detail.textContent = item.type === "preset" && state.openSite === item.id ? "" : item.detail;
     text.append(title, detail);
     row.append(checkbox, text);
 
@@ -547,21 +550,52 @@
       remove.dataset.removeDomain = item.id;
       row.append(remove);
     } else {
-      const select = document.createElement("select");
-      select.id = `mode-${item.id}`;
-      select.dataset.siteMode = item.id;
-      select.setAttribute("aria-label", `${item.label} blocking mode`);
-      for (const [value, label] of [["", "Default"], ["feed", "Feed"], ["full-page", "Full page"], ["entry-points", "Entry points"], ["off", "Off"]]) {
-        const option = document.createElement("option");
-        option.value = value;
-        option.textContent = label;
-        select.append(option);
-      }
-      select.value = state.settings.siteModes[item.id] || "";
-      row.append(select);
+      const open = state.openSite === item.id;
+      const expand = document.createElement("button");
+      expand.type = "button";
+      expand.id = `parts-${item.id}`;
+      expand.className = "plain expand";
+      expand.dataset.openSite = item.id;
+      expand.textContent = "Choose";
+      expand.setAttribute("aria-label", `Choose what to hide on ${item.label}`);
+      expand.setAttribute("aria-expanded", String(open));
+      row.append(expand);
+      if (open) row.append(createPartList(item));
     }
 
     return row;
+  }
+
+  function hiddenSummary(presetId) {
+    if (config.isPartHidden(state.settings, presetId, config.WHOLE_SITE)) return "Blocks the whole site";
+    const parts = config.SITE_PARTS[presetId];
+    const hidden = parts.filter((part) => config.isPartHidden(state.settings, presetId, part.id));
+    if (!hidden.length) return "Hides nothing";
+    return `Hides ${hidden.map((part) => part.label).join(", ")}`;
+  }
+
+  function createPartList(item) {
+    const list = document.createElement("fieldset");
+    const legend = document.createElement("legend");
+    const whole = config.isPartHidden(state.settings, item.id, config.WHOLE_SITE);
+    legend.textContent = `Hide on ${item.label}`;
+    list.className = "parts";
+    list.append(legend);
+
+    for (const part of [...config.SITE_PARTS[item.id], { id: config.WHOLE_SITE, label: "The whole site" }]) {
+      const label = document.createElement("label");
+      const checkbox = document.createElement("input");
+      const isWhole = part.id === config.WHOLE_SITE;
+      checkbox.type = "checkbox";
+      checkbox.id = `part-${item.id}-${part.id}`;
+      checkbox.dataset.partSite = item.id;
+      checkbox.dataset.partId = part.id;
+      checkbox.checked = isWhole ? whole : whole || config.isPartHidden(state.settings, item.id, part.id);
+      checkbox.dataset.fixed = String(!item.selected || (whole && !isWhole));
+      label.append(checkbox, part.label);
+      list.append(label);
+    }
+    return list;
   }
 
   function renderSiteList() {
@@ -618,9 +652,6 @@
 
   function renderOptions() {
     elements.scheduleOnly.checked = state.settings.scheduleOnly;
-    elements.strictFeeds.checked = state.settings.strictFeeds;
-    elements.allowEditableFields.checked = state.settings.allowEditableFields;
-    elements.allowMessagingPages.checked = state.settings.allowMessagingPages;
   }
 
   function renderFeedback() {
@@ -631,10 +662,10 @@
     elements.retryLoad.hidden = !state.loadError;
     elements.retryLoad.disabled = state.loading;
     const unavailable = state.loading || state.loadError || state.saving;
-    for (const id of ["modeDisabled", "modeSelected", "modeAll", "scheduleOnly", "siteSearch", "durationMinutes", "startTimer", "selectAll", "clearSelected", "strictFeeds", "allowEditableFields", "allowMessagingPages", "resetStats"]) {
+    for (const id of ["modeDisabled", "modeSelected", "modeAll", "scheduleOnly", "siteSearch", "durationMinutes", "startTimer", "selectAll", "clearSelected", "resetStats"]) {
       elements[id].disabled = unavailable;
     }
-    for (const control of elements.siteList.querySelectorAll?.("input, button, select") || []) control.disabled = unavailable;
+    for (const control of elements.siteList.querySelectorAll?.("input, button") || []) control.disabled = unavailable || control.dataset.fixed === "true";
     if (unavailable) for (const id of ["clearTimer", "extendTimer", "pauseCurrent", "toggleCurrent", "grantMissingPermission"]) elements[id].disabled = true;
     for (const container of [elements.scheduleDays, elements.scheduleList]) {
       for (const control of container.querySelectorAll?.("input, button") || []) control.disabled = unavailable;
@@ -736,6 +767,7 @@
     renderTimer();
     renderCurrentButton();
     renderPauseButton();
+    renderReportLink();
     renderPermissionButton();
     renderSiteList();
     renderOptions();
@@ -876,11 +908,14 @@
   }
 
   async function toggleSite(event) {
-    const presetId = event.target.dataset.siteMode;
-    if (presetId) {
+    const { partSite, partId } = event.target.dataset;
+    if (partSite) {
       await saveSettings({
         ...state.settings,
-        siteModes: { ...state.settings.siteModes, [presetId]: event.target.value },
+        siteParts: {
+          ...state.settings.siteParts,
+          [partSite]: { ...state.settings.siteParts[partSite], [partId]: event.target.checked },
+        },
       });
       return;
     }
@@ -933,6 +968,14 @@
   async function clickSiteList(event) {
     const removeDomain = event.target.dataset.removeDomain;
     const addDomain = event.target.dataset.addDomain;
+    const openSite = event.target.dataset.openSite;
+
+    if (openSite) {
+      state.openSite = state.openSite === openSite ? "" : openSite;
+      renderSiteList();
+      renderFeedback();
+      return;
+    }
 
     if (removeDomain) {
       event.preventDefault();
@@ -1029,6 +1072,8 @@
       state.loadError = true;
     }
     state.loading = false;
+    refreshMatch();
+    state.openSite = currentPreset()?.id || "";
     render();
     if (!state.loadError) {
       if (retryHadFocus) elements.modeSelected.focus({ preventScroll: true });
@@ -1073,13 +1118,11 @@
       "scheduleEnd",
       "addSchedule",
       "scheduleList",
-      "strictFeeds",
-      "allowEditableFields",
-      "allowMessagingPages",
       "analyticsLastAt",
       "analyticsBreakdown",
       "attemptTotal",
       "resetStats",
+      "reportSite",
       "modeHint",
       "actionMessage",
       "actionFeedback",
@@ -1172,11 +1215,12 @@
     });
     elements.siteList.addEventListener("change", toggleSite);
     elements.siteList.addEventListener("click", clickSiteList);
+    // the popup is short, so an opened section would start below the fold
+    for (const section of document.querySelectorAll?.("details") || []) {
+      section.addEventListener("toggle", () => section.open && section.scrollIntoView({ block: "start" }));
+    }
     elements.selectAll.addEventListener("click", selectAll);
     elements.clearSelected.addEventListener("click", clearSelected);
-    elements.strictFeeds.addEventListener("change", toggleOption);
-    elements.allowEditableFields.addEventListener("change", toggleOption);
-    elements.allowMessagingPages.addEventListener("change", toggleOption);
     elements.resetStats.addEventListener("click", resetStats);
 
     api.storage.onChanged.addListener((changes, areaName) => {

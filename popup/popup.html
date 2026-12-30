@@ -16,7 +16,10 @@
       <section class="current" aria-label="Current site">
         <div class="current-site">
           <h2 id="currentHost">Checking tab…</h2>
-          <p id="currentStatus" role="status">Loading saved settings</p>
+          <div class="current-line">
+            <p id="currentStatus" role="status">Loading saved settings</p>
+            <a id="reportSite" href="https://github.com/semyonfox/anti-scroll/issues/new" target="_blank" rel="noreferrer" title="Report it on GitHub" hidden>Still see a feed?</a>
+          </div>
         </div>
         <div class="current-actions">
           <button id="grantMissingPermission" type="button" hidden>Grant permission</button>
@@ -100,24 +103,6 @@
           <button id="addSchedule" type="button">Add window</button>
         </div>
         <div id="scheduleList"></div>
-      </details>
-
-      <details>
-        <summary>Options</summary>
-        <section class="options" aria-label="Options">
-          <label>
-            <input id="strictFeeds" type="checkbox">
-            <span>Hide feeds</span>
-          </label>
-          <label>
-            <input id="allowEditableFields" type="checkbox">
-            <span>Allow typing in fields</span>
-          </label>
-          <label>
-            <input id="allowMessagingPages" type="checkbox">
-            <span>Allow messages</span>
-          </label>
-        </section>
       </details>
 
       <details class="analytics">

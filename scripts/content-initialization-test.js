@@ -31,8 +31,8 @@ async function runCase(changeBeforeRead, hasNavigation) {
     DEFAULT_SETTINGS: { mode: "selected" },
     SETTINGS_KEY: "settings",
     PRESETS: [],
-    FEED_SELECTORS: {},
-    ENTRY_POINT_SELECTORS: {},
+    SITE_PARTS: {},
+    FOLLOWING_TAB: {},
     getApi() { return api; },
     sanitizeSettings(value) { return value; },
     matchShield(url, settings) {
