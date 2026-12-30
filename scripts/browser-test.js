@@ -72,6 +72,7 @@ async function main() {
 
     const popup = await context.newPage();
     await popup.goto(`chrome-extension://${id}/popup/popup.html`);
+    await popup.waitForFunction(() => document.querySelector("#attemptTotal").textContent === "1 blocked");
     await popup.locator("#modeDisabled").click();
     await popup.waitForFunction(async () => (await chrome.storage.sync.get("antiScrollSettings")).antiScrollSettings.mode === "disabled");
     await popup.locator("#modeSelected").click();
@@ -163,6 +164,13 @@ async function main() {
       await chrome.storage.sync.set({ antiScrollSettings: { ...settings, mode: "all" } });
     });
     await page.waitForFunction(() => document.documentElement.dataset.antiScrollShield === "true");
+    const blocked = await popup.locator("#attemptTotal").textContent();
+    await page.bringToFront();
+    // attempts within 1.2 seconds of the last one count as the same one
+    await page.waitForTimeout(1300);
+    await page.mouse.move(300, 300);
+    await page.mouse.wheel(0, 400);
+    await popup.waitForFunction((before) => parseInt(document.querySelector("#attemptTotal").textContent) > parseInt(before), blocked);
     await page.evaluate(() => { window.scrollTo(0, 500); document.querySelector("#nested").scrollTop = 300; });
     await page.waitForFunction(() => window.scrollY === 0 && document.querySelector("#nested").scrollTop === 0);
     await popup.locator("#modeDisabled").click();
