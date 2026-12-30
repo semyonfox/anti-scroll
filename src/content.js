@@ -57,55 +57,36 @@
   const scrollPositions = new WeakMap();
   const surfaceTargets = new Set();
   const scrollCheckCache = new WeakMap();
-  const FEED_SELECTORS = config.FEED_SELECTORS;
+  const site = config.PRESETS.find((preset) =>
+    preset.domains.some((domain) => config.domainMatches(location.hostname, domain)));
 
   function isSurfaceShield(match) {
     return match?.type === "feed" || match?.type === "entry-points";
   }
 
+  // the css hides everything, only feeds need a notice and their media paused
   function currentSurfaceSelectors() {
-    return (shieldMatch?.type === "entry-points"
-      ? config.ENTRY_POINT_SELECTORS : FEED_SELECTORS)[shieldMatch?.presetId] || [];
+    return (config.SITE_PARTS[shieldMatch?.presetId] || [])
+      .filter((part) => shieldMatch.feeds?.includes(part.id))
+      .flatMap((part) => part.feed || []);
   }
 
-  function buildFeedSelectorCss() {
+  // live css, or anything rendered after the last scan and past the 80-target
+  // cap stays visible
+  function buildPartCss() {
     const rules = [];
-
-    for (const [presetId, selectors] of Object.entries(FEED_SELECTORS)) {
-      for (const selector of selectors) {
-        rules.push(`
-          :root[data-anti-scroll-feed-surface="true"][data-anti-scroll-feed-preset="${presetId}"]:not([data-anti-scroll-entry-points="true"]) ${selector} {
-            display: none !important;
-            visibility: hidden !important;
-            pointer-events: none !important;
-          }
-        `);
+    for (const { id, feed = [], beside = [], links = [] } of config.SITE_PARTS[site?.id] || []) {
+      for (const [mark, selectors] of [["feeds", [...feed, ...beside]], ["links", links]]) {
+        for (const selector of selectors) {
+          // the notice takes the feed's place, so a loose selector can match it too
+          rules.push(`:root[data-anti-scroll-${mark}~="${id}"] ${selector}:not(#anti-scroll-feed-placeholder) { display: none !important; }`);
+        }
+      }
+      // visibility only, so a feed the user allows appears without a layout jump
+      for (const selector of [...feed, ...beside, ...links]) {
+        rules.push(`:root[data-anti-scroll-pending~="${id}"] ${selector} { visibility: hidden !important; }`);
       }
     }
-
-    // entry-points mode also needs live css, or links rendered after the
-    // last scan and past the 80-target cap stay visible
-    for (const [presetId, selectors] of Object.entries(config.ENTRY_POINT_SELECTORS)) {
-      for (const selector of selectors) {
-        rules.push(`
-          :root[data-anti-scroll-feed-surface="true"][data-anti-scroll-feed-preset="${presetId}"][data-anti-scroll-entry-points="true"] ${selector} {
-            display: none !important;
-          }
-        `);
-      }
-    }
-
-    // visibility only, so a feed the user allows appears without a layout jump
-    for (const [presetId, selectors] of Object.entries(FEED_SELECTORS)) {
-      for (const selector of selectors) {
-        rules.push(`
-          :root[data-anti-scroll-pending="${presetId}"] ${selector} {
-            visibility: hidden !important;
-          }
-        `);
-      }
-    }
-
     return rules.join("\n");
   }
 
@@ -144,13 +125,13 @@
   // settings arrive a few frames after document_start, long enough for a fast
   // page to paint its feed. hold feeds back until then, but never for long
   function holdFeedUntilSettings() {
-    const preset = isTopFrame() && document.documentElement && config.PRESETS.find((item) =>
-      item.domains.some((domain) => config.domainMatches(location.hostname, domain)) &&
-      config.isFeedLikePage(location.href, item.id));
-    if (!preset) return;
+    if (!site || !isTopFrame() || !document.documentElement) return;
+    const held = config.pageParts(location.href, site.id, isOpen)
+      .filter((part) => config.isPartHidden(config.DEFAULT_SETTINGS, site.id, part));
+    if (!held.length) return;
 
     ensureStyle();
-    setRootMark("data-anti-scroll-pending", preset.id);
+    setRootMark("data-anti-scroll-pending", held.join(" "));
     root.setTimeout(releaseHeldFeed, 1000);
   }
 
@@ -216,6 +197,7 @@
         font-size: 18px !important;
         line-height: 1.2 !important;
         letter-spacing: 0 !important;
+        text-align: center !important;
       }
 
       #anti-scroll-shield p {
@@ -278,7 +260,7 @@
         color: #697178 !important;
       }
 
-      ${buildFeedSelectorCss()}
+      ${buildPartCss()}
     `;
 
     (document.head || document.documentElement).appendChild(style);
@@ -729,8 +711,10 @@
 
     for (const selector of selectors) {
       try {
-        if (root.matches(selector) && isFeedTarget(root)) {
-          targets.push(root);
+        // a :has() rule can start matching a wrapper only once its child arrives
+        const wrapper = root.closest(selector);
+        if (wrapper && isFeedTarget(wrapper)) {
+          targets.push(wrapper);
         }
         for (const element of root.querySelectorAll(selector)) {
           if (isFeedTarget(element)) {
@@ -818,13 +802,11 @@
   }
 
   function insertFeedPlaceholder(targets) {
-    // the notice belongs where the feed was, not in a sidebar beside a hidden link
-    const sideSelectors = (config.ENTRY_POINT_SELECTORS[shieldMatch?.presetId] || []).join(",");
-    const feedTargets = sideSelectors
-      ? targets.filter((target) => !target.closest(sideSelectors))
-      : targets;
+    // bluesky keeps every tab's feed in the page, so skip the ones not on show
+    const onShow = targets.filter((target) => target.parentElement?.checkVisibility());
+    const feedTargets = onShow.length ? onShow : targets;
 
-    if (shieldMatch?.type === "entry-points" || !feedTargets.length) {
+    if (!feedTargets.length) {
       document.getElementById("anti-scroll-feed-placeholder")?.remove();
       return;
     }
@@ -903,7 +885,8 @@
     ensureStyle();
     hideFullPageShield();
     const focused = document.activeElement;
-    setRootMark("data-anti-scroll-entry-points", String(shieldMatch.type === "entry-points"));
+    setRootMark("data-anti-scroll-feeds", shieldMatch.feeds.join(" "));
+    setRootMark("data-anti-scroll-links", shieldMatch.links.join(" "));
     setRootMark("data-anti-scroll-feed-surface", "true");
     setRootMark("data-anti-scroll-feed-preset", shieldMatch.presetId || "");
 
@@ -920,11 +903,13 @@
       document.getElementById("anti-scroll-feed-placeholder")?.focus({ preventScroll: true });
     }
     pauseMediaOnShield();
-    startSurfaceWatch();
+    if (shieldMatch.feeds.length) startSurfaceWatch();
+    else stopSurfaceWatch();
   }
 
   function hideFeedSurfaceShield() {
-    setRootMark("data-anti-scroll-entry-points", null);
+    setRootMark("data-anti-scroll-feeds", null);
+    setRootMark("data-anti-scroll-links", null);
     setRootMark("data-anti-scroll-feed-surface", null);
     setRootMark("data-anti-scroll-feed-preset", null);
 
@@ -1089,9 +1074,27 @@
     return Array.from(new Set(urls));
   }
 
+  function isOpen(selector) {
+    return Boolean(document.querySelector(selector));
+  }
+
+  // switching between for you and following doesn't change the address. this
+  // runs before the next paint, so the other feed never shows
+  function watchFollowingTab() {
+    const tab = config.FOLLOWING_TAB[site?.id];
+    if (!tab || !isTopFrame()) return;
+
+    let wasOpen = isOpen(tab);
+    new MutationObserver(() => {
+      if (isOpen(tab) === wasOpen) return;
+      wasOpen = !wasOpen;
+      applyState();
+    }).observe(document, { subtree: true, childList: true, attributeFilter: ["aria-selected"] });
+  }
+
   function resolveCurrentMatch() {
     const matches = getCandidateUrls().map((url) =>
-      config.matchShield(url, settings),
+      config.matchShield(url, settings, isOpen),
     );
     return matches.find((match) => match.active) || matches[0];
   }
@@ -1199,7 +1202,7 @@
       return true;
     }
 
-    if (settings.allowEditableFields && isEditableTarget(event.target)) {
+    if (isEditableTarget(event.target)) {
       return true;
     }
 
@@ -1441,6 +1444,13 @@
   }, 300);
 
   holdFeedUntilSettings();
+  watchFollowingTab();
+  if (site?.id === "bluesky") {
+    // its tabs only change classes, so bring the notice along after a click
+    document.addEventListener("click", () => root.setTimeout(() => {
+      if (shieldMatch?.feeds?.length) insertFeedPlaceholder(Array.from(surfaceTargets));
+    }, 0));
+  }
 
   storageGet(api.storage.sync, {
     [config.SETTINGS_KEY]: config.DEFAULT_SETTINGS,

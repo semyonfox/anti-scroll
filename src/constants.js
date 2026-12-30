@@ -92,11 +92,8 @@
     enabled: true,
     activeUntil: null,
     lockPage: true,
-    strictFeeds: true,
-    allowEditableFields: true,
-    allowMessagingPages: true,
     presets: DEFAULT_PRESET_STATE,
-    siteModes: {},
+    siteParts: {},
     schedules: [],
     scheduleOnly: false,
     customDomains: [],
@@ -113,175 +110,294 @@
   const ALL_SITE_MATCH_PATTERNS = ["http://*/*", "https://*/*"];
 
   const MESSAGING_PATHS = {
-    facebook: [/^\/messages(\/|$)/i, /^\/messages\/t(\/|$)/i],
+    reddit: [/^\/(chat|message)(\/|$)/i],
     instagram: [/^\/direct(\/|$)/i],
-    linkedin: [/^\/messaging(\/|$)/i],
+    tiktok: [/^\/messages(\/|$)/i],
     x: [/^\/messages(\/|$)/i, /^\/i\/chat(\/|$)/i],
+    facebook: [/^\/messages(\/|$)/i],
+    linkedin: [/^\/messaging(\/|$)/i],
+    threads: [/^\/messages(\/|$)/i],
+    bluesky: [/^\/messages(\/|$)/i],
+    substack: [/^\/(chat|messages)(\/|$)/i],
   };
 
-  const FEED_SELECTORS = {
+  const REDDIT_FEED = [
+    "shreddit-feed",
+    "faceplate-batch",
+    "main#main-content",
+    "#subgrid-container",
+    "[data-testid='post-container']",
+    "shreddit-post",
+    "article:has(a[href*='/comments/'])",
+  ];
+  const REDDIT_BESIDE = [
+    "recent-posts",
+    "reddit-recent-pages",
+    "#right-sidebar-container",
+  ];
+  const INSTAGRAM_FEED = [
+    // the login panel is an article too, but only posts have these
+    "main article:has(time, header, video, a[href*='/p/'], a[href*='/reel/'])",
+    "div:has(> [data-polaris-grid-row])",
+    // floats over the end of the grid, so over the notice. a "Show more posts" button, or a sign-up panel on phones
+    "div:has(> div > div > [data-polaris-grid-row]) + div",
+    "main a[href*='/p/']",
+    "main a[href*='/reel/']",
+    "main div[role='presentation']:has(a[href^='/p/'])",
+    "main div[role='presentation']:has(a[href^='/reel/'])",
+    "main:has(a[href='/explore/people/'])",
+    "div:has(> div > a[href='/explore/people/'])",
+  ];
+  const TIKTOK_FEED = [
+    "#main-content-homepage_hot",
+    "#main-content-homepage_follow",
+    "#main-content-explore_page",
+    "main [data-e2e='recommend-list-item-container']",
+    "main [data-e2e='feed-video']",
+    "main [data-e2e='browse-video-list']",
+    "main div[class*='DivVideoFeed']",
+    // the mobile site
+    "[data-e2e='video-card']",
+  ];
+  const TIKTOK_BESIDE = [
+    "h2:has(button[aria-label='For You'])",
+    "h2:has(button[aria-label='Explore'])",
+    "h2:has(button[aria-label='Following'])",
+    ".TUXTooltip-reference:has(button[aria-label='For You'])",
+    ".TUXTooltip-reference:has(button[aria-label='Explore'])",
+    ".TUXTooltip-reference:has(button[aria-label='Following'])",
+  ];
+  const X_FEED = [
+    "main ul:has(> li > [role='article'][data-href*='/status/'])",
+    "main [role='article'][data-href*='/status/']",
+    "main[role='main'] div[data-testid='cellInnerDiv']",
+    "main[role='main'] article[data-testid='tweet']",
+    "main[role='main'] div[aria-label*='Timeline'] > div > div",
+    "main[role='main'] div[data-testid='primaryColumn'] section",
+  ];
+  const FACEBOOK_FEED = [
+    "div[role='feed']",
+    "div[role='main'] div[role='article']",
+    "div[data-pagelet='MainFeed']",
+    "div[data-pagelet*='FeedUnit']",
+    "div[data-pagelet^='VideoHome']",
+    "div[role='main'] div[role='main']:has(a[href*='/watch/'])",
+  ];
+  const FACEBOOK_BESIDE = [
+    "a[href*='/reel/']",
+    "a[href*='/reels/']",
+    "[aria-label='Stories']",
+    "[data-pagelet='Stories']",
+  ];
+  const LINKEDIN_FEED = [
+    "main .feed-shared-update-v2",
+    "div[data-testid='mainFeed']",
+    "div[componentkey*='mainFeed']",
+    "main div[data-view-tracking-scope*='FEED_UPDATE_SERVED'] > div",
+    "main .scaffold-finite-scroll__content > div",
+    ".scaffold-finite-scroll__load-button",
+  ];
+  const LINKEDIN_BESIDE = [
+    ".feed-new-update-pill__new-update-button",
+    ".feed-shared-news-module",
+    ".feed-follows-module",
+    ".feed-right-rail",
+    "#feed-right-rail-tooltip-outlet",
+    "[componentkey='newsAndGamesCard']",
+    "section:has(.games-entrypoints-module__subheader)",
+  ];
+  const THREADS_FEED = [
+    "main [role='article']",
+    "main div[aria-label*='Timeline'] [role='article']",
+    "#barcelona-page-layout > div > div",
+  ];
+
+  // everything that can be switched on its own. `feed` is hidden on the pages
+  // pageParts() names, with a notice in its place. `beside` goes with it but
+  // gets no notice. `links` is hidden all over the site. a part is hidden
+  // unless it says otherwise
+  const PROFILE_POSTS = { id: "profiles", label: "Posts on profiles", hidden: false };
+  const SITE_PARTS = {
     reddit: [
-      "shreddit-feed",
-      "faceplate-batch",
-      "main#main-content",
-      "#subgrid-container",
-      "[data-testid='post-container']",
-      "shreddit-post",
-      "article:has(a[href*='/comments/'])",
-      "recent-posts",
-      "reddit-recent-pages",
-      "#right-sidebar-container",
+      { id: "home", label: "Home and Popular", feed: REDDIT_FEED, beside: REDDIT_BESIDE },
+      { id: "communities", label: "Communities", feed: REDDIT_FEED, beside: REDDIT_BESIDE },
+      { ...PROFILE_POSTS, feed: REDDIT_FEED, beside: REDDIT_BESIDE },
     ],
     youtube: [
-      "ytd-browse[page-subtype='home'] ytd-rich-grid-renderer #contents",
-      "ytd-browse[page-subtype='home'] ytd-rich-grid-renderer",
-      "ytd-browse[page-subtype='subscriptions'] ytd-section-list-renderer #contents",
-      "ytd-shorts",
-      "shorts-carousel",
-      "ytd-rich-shelf-renderer[is-shorts]",
-      "ytd-rich-shelf-renderer[is-shorts='']",
-      "ytd-rich-section-renderer:has(ytd-rich-shelf-renderer[is-shorts])",
-      "ytd-reel-shelf-renderer",
-      "ytd-video-renderer:has(a[href^='/shorts/'])",
-      "ytd-rich-item-renderer:has(a[href^='/shorts/'])",
-      "grid-shelf-view-model:has(a[href^='/shorts/'])",
-      "ytm-rich-section-renderer:has(a[href^='/shorts/'])",
-      "ytm-reel-shelf-renderer",
-      "ytd-guide-entry-renderer:has(a[title='Shorts'])",
-      "ytd-mini-guide-entry-renderer:has(a[title='Shorts'])",
-      "ytm-pivot-bar-item-renderer:has(.pivot-shorts)",
-      "#related",
-      ".ytp-ce-element",
-      ".html5-endscreen",
-      ".ytp-suggestion-set",
+      {
+        id: "home",
+        label: "Home feed",
+        feed: [
+          "ytd-browse[page-subtype='home'] ytd-rich-grid-renderer #contents",
+          "ytd-browse[page-subtype='home'] ytd-rich-grid-renderer",
+          // the mobile site
+          "ytm-rich-grid-renderer",
+        ],
+      },
+      {
+        id: "following",
+        label: "Subscriptions",
+        feed: [
+          "ytd-browse[page-subtype='subscriptions'] ytd-section-list-renderer #contents",
+          "ytd-browse[page-subtype='subscriptions'] ytd-rich-grid-renderer",
+        ],
+      },
+      {
+        id: "shorts",
+        label: "Shorts",
+        feed: [
+          "ytd-shorts",
+          "shorts-carousel",
+          "ytd-browse[page-subtype='channels'] ytd-rich-grid-renderer",
+          // the mobile site
+          "ytm-rich-grid-renderer",
+        ],
+        links: [
+          "ytd-rich-shelf-renderer[is-shorts]",
+          "ytd-rich-section-renderer:has(ytd-rich-shelf-renderer[is-shorts])",
+          "ytd-reel-shelf-renderer",
+          "ytd-video-renderer:has(a[href^='/shorts/'])",
+          "ytd-rich-item-renderer:has(a[href^='/shorts/'])",
+          "grid-shelf-view-model:has(a[href^='/shorts/'])",
+          "ytm-rich-section-renderer:has(a[href^='/shorts/'])",
+          "ytm-reel-shelf-renderer",
+          "ytd-guide-entry-renderer:has(a[title='Shorts'])",
+          "ytd-mini-guide-entry-renderer:has(a[title='Shorts'])",
+          "ytm-pivot-bar-item-renderer:has(.pivot-shorts)",
+        ],
+      },
+      {
+        id: "related",
+        label: "Recommendations beside videos",
+        links: [
+          "#related",
+          // the mobile site
+          ".related-items-container",
+          ".ytp-ce-element",
+          ".html5-endscreen",
+          ".ytp-suggestion-set",
+        ],
+      },
+      {
+        id: "search",
+        label: "Search results",
+        hidden: false,
+        feed: [
+          "ytd-two-column-search-results-renderer",
+          "ytd-search ytd-section-list-renderer",
+          // the mobile site
+          "ytm-search",
+        ],
+      },
     ],
     instagram: [
-      // the login panel is an article too, but only posts have these
-      "main article:has(time, header, video, a[href*='/p/'], a[href*='/reel/'])",
-      "div:has(> [data-polaris-grid-row])",
-      // floats over the end of the grid, so over the notice. a "Show more posts" button, or a sign-up panel on phones
-      "div:has(> div > div > [data-polaris-grid-row]) + div",
-      "main a[href*='/p/']",
-      "main a[href*='/reel/']",
-      "main div[role='presentation']:has(a[href^='/p/'])",
-      "main div[role='presentation']:has(a[href^='/reel/'])",
-      "main:has(a[href='/explore/people/'])",
-      "div:has(> div > a[href='/explore/people/'])",
-      "nav a[href='/reels/']",
-      "nav a[href='/explore/']",
+      { id: "home", label: "Home feed", feed: INSTAGRAM_FEED },
+      { id: "following", label: "Following feed", feed: INSTAGRAM_FEED },
+      {
+        id: "reels",
+        label: "Reels",
+        feed: [
+          "main > div",
+          // the mobile site has no main, only a player over the whole screen
+          "div:has(> div > div > div > div > div > div > video)",
+        ],
+        links: ["nav a[href='/reels/']"],
+      },
+      {
+        id: "explore",
+        label: "Explore",
+        feed: [...INSTAGRAM_FEED, "main > div:has(a[href^='/popular/'])"],
+        links: ["nav a[href='/explore/']"],
+      },
+      { ...PROFILE_POSTS, feed: INSTAGRAM_FEED },
     ],
     tiktok: [
-      "#main-content-homepage_hot",
-      "#main-content-homepage_follow",
-      "#main-content-explore_page",
-      "main [data-e2e='recommend-list-item-container']",
-      "main [data-e2e='feed-video']",
-      "main [data-e2e='browse-video-list']",
-      "main [data-e2e='user-post-item']",
-      "main div[class*='DivVideoFeed']",
-      // the mobile site
-      "[data-e2e='video-card']",
-      "h2:has(button[aria-label='For You'])",
-      "h2:has(button[aria-label='Explore'])",
-      "h2:has(button[aria-label='Following'])",
-      "h2:has(.TUXTooltip-reference button[aria-label='For You'])",
-      "h2:has(.TUXTooltip-reference button[aria-label='Explore'])",
-      "h2:has(.TUXTooltip-reference button[aria-label='Following'])",
-      ".TUXTooltip-reference:has(button[aria-label='For You'])",
-      ".TUXTooltip-reference:has(button[aria-label='Explore'])",
-      ".TUXTooltip-reference:has(button[aria-label='Following'])",
+      { id: "home", label: "For You and Following", feed: TIKTOK_FEED, beside: TIKTOK_BESIDE },
+      { id: "explore", label: "Explore", feed: TIKTOK_FEED, beside: TIKTOK_BESIDE },
     ],
     x: [
-      "main ul:has(> li > [role='article'][data-href*='/status/'])",
-      "main [role='article'][data-href*='/status/']",
-      "main[role='main'] div[data-testid='cellInnerDiv']",
-      "main[role='main'] article[data-testid='tweet']",
-      "main[role='main'] div[aria-label*='Timeline'] > div > div",
-      "main[role='main'] div[data-testid='primaryColumn'] section",
-      "div[data-testid='news_sidebar']",
-      "div[data-testid='sidebarColumn'] a[href^='/i/connect_people']",
-      "a[href='/explore/tabs/for-you']",
+      { id: "home", label: "For you", feed: X_FEED },
+      { id: "following", label: "Following", feed: X_FEED },
+      {
+        id: "explore",
+        label: "Explore and trends",
+        feed: X_FEED,
+        links: [
+          "div[data-testid='news_sidebar']",
+          "div[data-testid='sidebarColumn'] a[href^='/i/connect_people']",
+          "a[href='/explore/tabs/for-you']",
+        ],
+      },
+      { id: "notifications", label: "Notifications", feed: X_FEED },
+      { ...PROFILE_POSTS, feed: X_FEED },
     ],
     facebook: [
-      "div[role='feed']",
-      "div[role='main'] div[role='article']",
-      "div[data-pagelet='MainFeed']",
-      "div[data-pagelet*='FeedUnit']",
-      "div[data-pagelet^='VideoHome']",
-      "div[role='main'] div[role='main']:has(a[href*='/watch/'])",
-      "[role='region'][aria-label='Reels']",
-      "[aria-label='Reels and short videos']",
-      "a[href*='/reel/']",
-      "a[href*='/reels/']",
-      "[aria-label='Stories']",
-      "[data-pagelet='Stories']",
+      { id: "home", label: "Home feed", feed: FACEBOOK_FEED, beside: FACEBOOK_BESIDE },
+      { id: "following", label: "Feeds tab", feed: FACEBOOK_FEED, beside: FACEBOOK_BESIDE },
+      {
+        id: "video",
+        label: "Video and Reels",
+        feed: FACEBOOK_FEED, beside: FACEBOOK_BESIDE,
+        links: ["[role='region'][aria-label='Reels']", "[aria-label='Reels and short videos']"],
+      },
+      { id: "groups", label: "Groups", feed: FACEBOOK_FEED, beside: FACEBOOK_BESIDE },
+      { ...PROFILE_POSTS, feed: FACEBOOK_FEED, beside: FACEBOOK_BESIDE },
     ],
-    linkedin: [
-      "main .feed-shared-update-v2",
-      "div[data-testid='mainFeed']",
-      "div[componentkey*='mainFeed']",
-      "main div[data-view-tracking-scope*='FEED_UPDATE_SERVED'] > div",
-      "main .scaffold-finite-scroll__content > div",
-      ".feed-new-update-pill__new-update-button",
-      ".feed-shared-news-module",
-      ".feed-follows-module",
-      ".scaffold-finite-scroll__load-button",
-      ".feed-right-rail",
-      "#feed-right-rail-tooltip-outlet",
-      "[componentkey='newsAndGamesCard']",
-      "section:has(.games-entrypoints-module__subheader)",
-    ],
+    linkedin: [{ id: "home", label: "Home feed", feed: LINKEDIN_FEED, beside: LINKEDIN_BESIDE }],
     threads: [
-      "main [role='article']",
-      "main div[aria-label*='Timeline'] [role='article']",
-      "#barcelona-page-layout > div > div",
+      { id: "home", label: "For you", feed: THREADS_FEED },
+      { id: "following", label: "Following", feed: THREADS_FEED },
+      { ...PROFILE_POSTS, feed: ["div:has(> [data-pagelet^='threads_profile_posts_timeline'])"] },
     ],
     bluesky: [
-      "div[data-testid='customFeedPage-feed']",
-      "div[data-testid='followingFeedPage']",
+      { id: "home", label: "Discover and other feeds", feed: ["div[data-testid='customFeedPage-feed']"] },
+      { id: "following", label: "Following", feed: ["div[data-testid='followingFeedPage']"] },
     ],
     twitch: [
-      "main:has(#front-page-main-content)",
-      // the mobile site
-      "#page-main-content-wrapper [role='list']",
-      "div.side-nav-section:has([data-test-selector='recommended-channel'])",
-      "div.side-nav-section:has(a[href^='/directory/category/'])",
-      "div.side-nav-section:has([data-test-selector='similarity-channel'])",
-      ".find-me",
-      ".tw-tower:has([data-test-selector='shelf-card-selector'])",
+      {
+        id: "home",
+        label: "Front page",
+        feed: [
+          "main:has(#front-page-main-content)",
+          // the mobile site
+          "#page-main-content-wrapper [role='list']",
+          ".find-me",
+          ".tw-tower:has([data-test-selector='shelf-card-selector'])",
+        ],
+      },
+      {
+        id: "suggested",
+        label: "Suggested channels",
+        links: [
+          "div.side-nav-section:has([data-test-selector='recommended-channel'])",
+          "div.side-nav-section:has(a[href^='/directory/category/'])",
+          "div.side-nav-section:has([data-test-selector='similarity-channel'])",
+        ],
+      },
     ],
-    substack: ["div[aria-label='Notes feed']", "div[aria-label='Activity']"],
+    substack: [
+      { id: "home", label: "Home feed", feed: ["div[aria-label='Notes feed']", "div[aria-label='Activity']"] },
+    ],
     github: [
-      "#dashboard",
-      "#feed",
-      "aside.feed-right-column",
-      ".feed-right-sidebar",
+      {
+        id: "home",
+        label: "Home feed",
+        feed: ["#dashboard", "#feed"],
+        beside: ["aside.feed-right-column", ".feed-right-sidebar"],
+      },
     ],
-    hackernews: ["tr#bigbox td table"],
+    hackernews: [{ id: "home", label: "Story lists", feed: ["tr#bigbox td table"] }],
   };
+  // not a part of the site but switched the same way
+  const WHOLE_SITE = "whole";
 
-  const SITE_MODES = ["feed", "full-page", "entry-points", "off"];
-  const ENTRY_POINT_SELECTORS = {
-    youtube: ["ytm-pivot-bar-item-renderer:has(.pivot-shorts)", "ytd-guide-entry-renderer:has(a[title='Shorts'])", "ytd-mini-guide-entry-renderer:has(a[title='Shorts'])", "#related", ".related-items-container", ".ytp-ce-element", ".html5-endscreen", "ytd-reel-shelf-renderer", "ytd-rich-shelf-renderer[is-shorts]"],
-    instagram: ["nav a[href='/reels/']", "nav a[href='/explore/']"],
-    x: ["div[data-testid='news_sidebar']", "a[href='/explore/tabs/for-you']"],
-    facebook: ["a[href*='/reel/']", "a[href*='/reels/']", "[data-pagelet='Stories']"],
-    linkedin: [".feed-right-rail", ".feed-shared-news-module", ".feed-follows-module"],
-    reddit: ["recent-posts", "reddit-recent-pages", "#right-sidebar-container"],
-    twitch: [
-      "div.side-nav-section:has([data-test-selector='recommended-channel'])",
-      "div.side-nav-section:has(a[href^='/directory/category/'])",
-      "div.side-nav-section:has([data-test-selector='similarity-channel'])",
-    ],
-    tiktok: [
-      "h2:has(button[aria-label='For You'])",
-      "h2:has(button[aria-label='Explore'])",
-      "h2:has(button[aria-label='Following'])",
-      ".TUXTooltip-reference:has(button[aria-label='For You'])",
-      ".TUXTooltip-reference:has(button[aria-label='Explore'])",
-      ".TUXTooltip-reference:has(button[aria-label='Following'])",
-    ],
-    github: ["aside.feed-right-column", ".feed-right-sidebar"],
+  // for you and following share one address on x. its new site names the tabs,
+  // the old one only has them in order. neither matching means for you
+  const FOLLOWING_TAB = {
+    x: [
+      "main [role='tablist'] > [data-pinned-timeline='following'][aria-selected='true']",
+      ":is([data-testid='primaryColumn'], [data-testid='TopNavBar']) nav [role='tablist'] > :nth-child(2) > div[role='tab'][aria-selected='true']",
+    ].join(", "),
   };
 
   function normalizeHost(host) {
@@ -398,6 +514,15 @@
     return { active, nextChange };
   }
 
+  // each site used to have one mode instead of parts
+  function partsFromOldMode(presetId, mode) {
+    if (mode === "full-page") return { [WHOLE_SITE]: true };
+    if (mode !== "entry-points") return {};
+    return Object.fromEntries(
+      SITE_PARTS[presetId].map((part) => [part.id, Boolean(part.links)]),
+    );
+  }
+
   function sanitizeSettings(value) {
     const incoming = value && typeof value === "object" ? value : {};
     const presetState = { ...DEFAULT_PRESET_STATE };
@@ -421,10 +546,22 @@
       }
     }
 
-    const siteModes = createRecord();
-    for (const preset of PRESETS) {
-      const mode = incoming.siteModes?.[preset.id];
-      if (SITE_MODES.includes(mode)) siteModes[preset.id] = mode;
+    const siteParts = createRecord();
+    for (const { id } of PRESETS) {
+      const choices = {
+        ...partsFromOldMode(id, incoming.siteModes?.[id]),
+        ...incoming.siteParts?.[id],
+      };
+      const valid = [WHOLE_SITE, ...SITE_PARTS[id].map((part) => part.id)]
+        .filter((part) => typeof choices[part] === "boolean")
+        .map((part) => [part, choices[part]]);
+      if (valid.length) siteParts[id] = Object.fromEntries(valid);
+
+      // both of these used to leave a ticked site alone, so untick it
+      const oldMode = incoming.siteModes?.[id];
+      if (oldMode === "off" || (incoming.strictFeeds === false && !oldMode)) {
+        presetState[id] = false;
+      }
     }
 
     const pausedUntilByHost = createRecord();
@@ -448,20 +585,8 @@
         typeof incoming.lockPage === "boolean"
           ? incoming.lockPage
           : DEFAULT_SETTINGS.lockPage,
-      strictFeeds:
-        typeof incoming.strictFeeds === "boolean"
-          ? incoming.strictFeeds
-          : DEFAULT_SETTINGS.strictFeeds,
-      allowEditableFields:
-        typeof incoming.allowEditableFields === "boolean"
-          ? incoming.allowEditableFields
-          : DEFAULT_SETTINGS.allowEditableFields,
-      allowMessagingPages:
-        typeof incoming.allowMessagingPages === "boolean"
-          ? incoming.allowMessagingPages
-          : DEFAULT_SETTINGS.allowMessagingPages,
       presets: presetState,
-      siteModes,
+      siteParts,
       schedules: sanitizeSchedules(incoming.schedules),
       scheduleOnly: incoming.scheduleOnly === true,
       customDomains: uniqueDomains(
@@ -515,7 +640,8 @@
 
     try {
       const parsed = new URL(url);
-      return patterns.some((pattern) => pattern.test(parsed.pathname));
+      return parsed.hostname === "chat.reddit.com" ||
+        patterns.some((pattern) => pattern.test(parsed.pathname));
     } catch {
       return false;
     }
@@ -547,158 +673,95 @@
     return !excludedSegments.includes(segments[0].toLowerCase());
   }
 
-  function isFeedLikePage(url, presetId) {
+  // which parts a page shows as its main content. usually one, none for a page
+  // that isn't a feed. isOpen(selector) looks at the live page, and is only
+  // needed where two feeds share an address
+  function pageParts(url, presetId, isOpen = () => false) {
     const path = normalizedPathname(url);
-    const segments = pathSegments(path);
+    const query = new URL(url).searchParams;
 
     switch (presetId) {
       case "reddit":
-        return (
-          path === "/" ||
-          /^\/(best|hot|new|top|rising|controversial)$/.test(path) ||
-          // sort tabs are one click from a shielded feed
-          /^\/r\/[^/]+(\/(best|hot|new|top|rising|controversial))?$/.test(path) ||
-          /^\/(user|u)\/[^/]+$/.test(path)
-        );
+        // sort tabs are one click from a shielded feed
+        if (/^\/((r\/(all|popular)\/)?(best|hot|new|top|rising|controversial))?$/.test(path)) return ["home"];
+        if (/^\/r\/(all|popular)$/.test(path)) return ["home"];
+        if (/^\/r\/[^/]+(\/(best|hot|new|top|rising|controversial))?$/.test(path)) return ["communities"];
+        if (/^\/(user|u)\/[^/]+(\/(submitted|comments))?$/.test(path)) return ["profiles"];
+        return [];
 
       case "youtube":
-        return (
-          path === "/" ||
-          /^\/shorts(\/|$)/.test(path) ||
-          /^\/feed(\/|$)/.test(path)
-        );
+        if (path === "/" || /^\/feed\/(trending|explore)$/.test(path)) return ["home"];
+        if (path === "/feed/subscriptions") return ["following"];
+        if (/^\/shorts(\/|$)/.test(path) || /^\/(@[^/]+|(c|channel|user)\/[^/]+)\/shorts$/.test(path)) return ["shorts"];
+        return path === "/results" ? ["search"] : [];
 
       case "instagram":
-        return (
-          path === "/" ||
-          /^\/(explore|reels)(\/|$)/.test(path) ||
-          isSingleSegmentPath(path, [
-            "accounts",
-            "about",
-            "direct",
-            "developer",
-            "legal",
-            "p",
-            "reel",
-            "stories",
-          ])
-        );
+        if (path === "/") return [query.get("variant") === "following" ? "following" : "home"];
+        if (/^\/reels(\/|$)/.test(path)) return ["reels"];
+        if (/^\/explore(\/|$)/.test(path)) return ["explore"];
+        return isSingleSegmentPath(path.replace(/^(\/[^/]+)\/(reels|tagged)$/, "$1"), [
+          "accounts", "about", "direct", "developer", "legal", "p", "reel", "stories",
+        ]) ? ["profiles"] : [];
 
       case "tiktok":
-        return (
-          path === "/" ||
-          /^\/(foryou|following|live|explore)(\/|$)/.test(path) ||
-          (/^\/@[^/]+$/.test(path) && segments.length === 1)
-        );
+        if (path === "/" || /^\/(foryou|following)(\/|$)/.test(path)) return ["home"];
+        return /^\/(live|explore)(\/|$)/.test(path) ? ["explore"] : [];
 
       case "x":
-        return (
-          path === "/" ||
-          /^\/(home|explore|notifications)(\/|$)/.test(path) ||
-          /^\/i\/flow(\/|$)/.test(path) ||
-          isSingleSegmentPath(path, [
-            "about",
-            "compose",
-            "download",
-            "explore",
-            "home",
-            "i",
-            "jobs",
-            "messages",
-            "privacy",
-            "search",
-            "settings",
-            "tos",
-          ])
-        );
+        if (path === "/" || /^\/(home|i\/flow)(\/|$)/.test(path)) return [isOpen(FOLLOWING_TAB.x) ? "following" : "home"];
+        if (/^\/explore(\/|$)/.test(path)) return ["explore"];
+        if (/^\/notifications(\/|$)/.test(path)) return ["notifications"];
+        return isSingleSegmentPath(path.replace(/^(\/[^/]+)\/(with_replies|highlights|articles|media)$/, "$1"), [
+          "about", "compose", "download", "i", "jobs", "messages", "privacy", "search", "settings", "tos",
+        ]) ? ["profiles"] : [];
 
       case "facebook":
-        return (
-          path === "/" ||
-          /^\/(watch|reel|reels|groups|gaming|marketplace|friends)(\/|$)/.test(
-            path,
-          ) ||
-          isSingleSegmentPath(path, [
-            "about",
-            "events",
-            "help",
-            "login",
-            "messages",
-            "privacy",
-            "settings",
-          ])
-        );
+        if (path === "/" || path === "/home.php") return [query.get("sk") === "h_chr" ? "following" : "home"];
+        if (/^\/(watch|reel|reels|gaming)(\/|$)/.test(path)) return ["video"];
+        // one post in a group is a direct link like any other
+        if (/^\/groups(\/|$)/.test(path)) return /^\/groups\/[^/]+\/(posts|permalink)\//.test(path) ? [] : ["groups"];
+        return isSingleSegmentPath(path, [
+          "about", "events", "friends", "help", "login", "login.php", "marketplace", "messages", "privacy", "settings",
+        ]) ? ["profiles"] : [];
 
       case "linkedin":
-        return (
-          path === "/" ||
-          /^\/feed(\/|$)/.test(path) ||
-          /^\/mynetwork(\/|$)/.test(path) ||
-          /^\/in\/[^/]+\/recent-activity(\/|$)/.test(path)
-        );
+        // connections live at /mynetwork, and /feed/update is a single post
+        return path === "/" || (/^\/feed(\/|$)/.test(path) && !/^\/feed\/update\//.test(path)) ? ["home"] : [];
 
       case "threads":
-        return (
-          path === "/" ||
-          isSingleSegmentPath(path, ["about", "privacy", "terms"])
-        );
+        if (path === "/" || path === "/for_you") return ["home"];
+        if (path === "/following") return ["following"];
+        return /^\/@[^/]+(\/(replies|media|reposts))?$/.test(path) ? ["profiles"] : [];
 
       case "bluesky":
-        return path === "/";
+        // every pinned feed stays in the page, each with its own name
+        return path === "/" ? ["home", "following"] : [];
 
       case "twitch":
-        return path === "/" || /^\/directory\/following(\/|$)/.test(path);
+        return path === "/" || /^\/directory\/following(\/|$)/.test(path) ? ["home"] : [];
 
       case "substack":
-        return path === "/" || path === "/home";
+        return path === "/" || path === "/home" ? ["home"] : [];
 
       case "github":
-        return path === "/" || path === "/feed";
+        return path === "/" || path === "/feed" ? ["home"] : [];
 
       case "hackernews":
-        return /^\/(news|front|newest|newcomments|ask|show)?$/.test(path);
+        return /^\/(news|front|newest|newcomments|ask|show)?$/.test(path) ? ["home"] : [];
 
       default:
-        return false;
+        return [];
     }
   }
 
-  function matchFeedShieldWithSettings(url, urlMatch, settings) {
-    if (
-      !settings.strictFeeds ||
-      !urlMatch?.active ||
-      urlMatch.type !== "preset" ||
-      !urlMatch.presetId
-    ) {
-      return { active: false, reason: "not-feed-shielded" };
-    }
-
-    if (!isFeedLikePage(url, urlMatch.presetId)) {
-      return {
-        active: false,
-        reason: "not-feed-like",
-        presetId: urlMatch.presetId,
-      };
-    }
-
-    return {
-      active: true,
-      type: "feed",
-      presetId: urlMatch.presetId,
-      label: urlMatch.label,
-      host: urlMatch.host,
-    };
+  function isPartHidden(settings, presetId, partId) {
+    const choice = settings.siteParts[presetId]?.[partId];
+    if (choice !== undefined) return choice;
+    return partId !== WHOLE_SITE &&
+      SITE_PARTS[presetId].find((part) => part.id === partId)?.hidden !== false;
   }
 
-  function matchFeedShield(url, urlMatch, settingsValue) {
-    return matchFeedShieldWithSettings(
-      url,
-      urlMatch,
-      sanitizeSettings(settingsValue),
-    );
-  }
-
-  function matchShield(url, settingsValue) {
+  function matchShield(url, settingsValue, isOpen) {
     const settings = sanitizeSettings(settingsValue);
     const urlMatch = matchUrlWithSettings(url, settings);
 
@@ -706,50 +769,29 @@
       return urlMatch;
     }
 
-    if (urlMatch.type === "all") {
-      return {
-        ...urlMatch,
-        active: true,
-        type: "all",
-        reason: "all-sites",
-      };
+    if (urlMatch.type === "all") return { ...urlMatch, reason: "all-sites" };
+    if (urlMatch.type === "custom") return { ...urlMatch, reason: "custom-domain" };
+
+    const { presetId } = urlMatch;
+    if (isPartHidden(settings, presetId, WHOLE_SITE)) {
+      return { ...urlMatch, type: "full-page", reason: "full-page" };
     }
 
-    if (urlMatch.type === "custom") {
-      return {
-        ...urlMatch,
-        active: true,
-        type: "custom",
-        reason: "custom-domain",
-      };
-    }
-
-    const siteMode = settings.siteModes[urlMatch.presetId];
-    if (siteMode === "off") return { ...urlMatch, active: false, reason: "site-off" };
-    if (siteMode === "full-page") return { ...urlMatch, type: "full-page", reason: "full-page" };
-    if (siteMode === "entry-points") return { ...urlMatch, type: "entry-points", reason: "entry-points" };
-
-    const feedSettings = siteMode === "feed" ? { ...settings, strictFeeds: true } : settings;
-    const feedShield = matchFeedShieldWithSettings(url, urlMatch, feedSettings);
-    if (feedShield.active) {
-      return {
-        ...urlMatch,
-        ...feedShield,
-        active: true,
-        reason: "feed",
-      };
-    }
-
-    // a video isn't a feed, but the list of what to watch next is
-    if (feedSettings.strictFeeds && urlMatch.presetId === "youtube" && normalizedPathname(url) === "/watch") {
-      return { ...urlMatch, type: "entry-points", reason: "recommendations" };
-    }
+    const onPage = pageParts(url, presetId, isOpen);
+    const feeds = onPage.filter((part) => isPartHidden(settings, presetId, part));
+    const links = SITE_PARTS[presetId]
+      .filter((part) => part.links && isPartHidden(settings, presetId, part.id))
+      .map((part) => part.id);
+    const reason = feeds.length ? "feed" : onPage.length ? "feed-allowed" : "not-feed-like";
 
     return {
       ...urlMatch,
-      active: false,
-      reason: feedShield.reason,
+      active: feeds.length + links.length > 0,
+      type: feeds.length ? "feed" : "entry-points",
+      reason,
       selected: true,
+      feeds,
+      links,
     };
   }
 
@@ -810,7 +852,7 @@
         continue;
       }
 
-      if (settings.allowMessagingPages && isMessagingPage(url, preset.id)) {
+      if (isMessagingPage(url, preset.id)) {
         return {
           active: false,
           reason: "messaging-page",
@@ -914,9 +956,9 @@
     ACCESS_REQUEST_KEY,
     MODES,
     PRESETS,
-    FEED_SELECTORS,
-    ENTRY_POINT_SELECTORS,
-    SITE_MODES,
+    SITE_PARTS,
+    WHOLE_SITE,
+    FOLLOWING_TAB,
     DEFAULT_SETTINGS,
     EMPTY_ANALYTICS,
     MAX_ANALYTICS_DOMAINS,
@@ -933,8 +975,8 @@
     getScheduleState,
     sanitizeAnalytics,
     getPresetById,
-    isFeedLikePage,
-    matchFeedShield,
+    pageParts,
+    isPartHidden,
     matchShield,
     matchUrl,
     getApi,

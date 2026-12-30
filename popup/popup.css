@@ -45,7 +45,7 @@ body {
 }
 
 .shell { padding: 0 16px 6px; }
-button, input, select {
+button, input {
   max-width: 100%;
   min-width: 0;
   margin: 0;
@@ -54,7 +54,7 @@ button, input, select {
   font-variant-numeric: tabular-nums;
 }
 
-button, select, input:not([type="checkbox"]) {
+button, input:not([type="checkbox"]) {
   border: 1px solid var(--edge);
   border-radius: 8px;
   min-height: 40px;
@@ -62,7 +62,7 @@ button, select, input:not([type="checkbox"]) {
   padding: 6px 10px;
 }
 
-button, select, summary, input[type="checkbox"], .options label, .site-label, #scheduleDays label {
+button, summary, input[type="checkbox"], .options label, .site-label, #scheduleDays label {
   cursor: pointer;
 }
 
@@ -80,7 +80,7 @@ button, summary { font-weight: 600; }
 button { overflow-wrap: anywhere; }
 button.plain { border-color: transparent; padding-inline: 5px; background: transparent; }
 button.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
-button:disabled, input:disabled, select:disabled { opacity: 0.6; cursor: default; }
+button:disabled, input:disabled { opacity: 0.6; cursor: default; }
 button:not(:disabled):active, summary:active { box-shadow: inset 0 0 0 2px var(--text); }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
 
@@ -177,12 +177,16 @@ details[open] summary { color: var(--accent); }
 .sites-actions button { font-size: 13px; }
 .sites-search input { width: 100%; }
 #searchHelp { margin-top: 8px; }
-.site-list { max-height: 260px; overflow-y: auto; overscroll-behavior: contain; margin-top: 10px; padding: 5px; }
+.site-list { margin-top: 10px; }
 .site-row { display: grid; align-items: center; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; min-height: 56px; padding: 5px 0; }
 .site-row + .site-row { border-top: 1px solid var(--line); }
 .site-label { display: grid; align-content: center; min-height: 44px; }
 .site-row strong { font-weight: 600; }
-.site-row select { max-width: 112px; padding: 4px; font-size: 13px; }
+.site-row .expand { color: var(--accent); font-size: 13px; }
+.parts { grid-column: 1 / -1; min-width: 0; margin: 0 0 8px; padding: 6px 12px 8px; border: none; border-radius: 10px; background: var(--soft); }
+.parts legend { float: left; width: 100%; padding: 4px 0; color: var(--muted); font-size: 13px; }
+.parts label { clear: both; display: flex; align-items: center; gap: 10px; min-height: 36px; cursor: pointer; }
+.parts label:last-child { margin-top: 4px; border-top: 1px solid var(--line); }
 .site-row .remove { min-width: 40px; font-size: 18px; }
 .empty-row { padding-block: 5px; }
 .empty-row button { width: 100%; }

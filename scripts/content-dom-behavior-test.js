@@ -47,8 +47,8 @@ const config = {
   DEFAULT_SETTINGS: { mode: "disabled" },
   SETTINGS_KEY: "settings",
   PRESETS: [],
-  FEED_SELECTORS: {},
-  ENTRY_POINT_SELECTORS: {},
+  SITE_PARTS: {},
+  FOLLOWING_TAB: {},
   getApi() { return api; },
   storageGet() { return new Promise(() => {}); },
 };
