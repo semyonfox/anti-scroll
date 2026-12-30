@@ -207,6 +207,23 @@
         text-align: center !important;
       }
 
+      /* the cover hides the whole site, so it follows the browser instead */
+      @media (prefers-color-scheme: dark) {
+        :root[data-anti-scroll-shield="true"],
+        :root[data-anti-scroll-shield="true"] body,
+        #anti-scroll-shield {
+          background: #1c2126 !important;
+        }
+
+        #anti-scroll-shield {
+          color: #f1f3f5 !important;
+        }
+
+        #anti-scroll-shield p {
+          color: #a9b3bb !important;
+        }
+      }
+
       :root[data-anti-scroll-feed-surface="true"] [data-anti-scroll-feed-target="true"] {
         display: none !important;
         visibility: hidden !important;
@@ -232,9 +249,26 @@
         text-align: center !important;
       }
 
+      #anti-scroll-feed-placeholder[data-dark] {
+        border-color: rgba(241, 243, 245, 0.16) !important;
+        background: #1c2126 !important;
+        color: #f1f3f5 !important;
+      }
+
+      #anti-scroll-feed-placeholder[data-dark] p {
+        color: #a9b3bb !important;
+      }
+
       /* bluesky's feed box is as wide as the window with a 600px column inside */
       :root[data-anti-scroll-feed-preset="bluesky"] #anti-scroll-feed-placeholder {
         width: min(400px, calc(100% - 24px)) !important;
+      }
+
+      /* at these widths it moves that column left to fit its sidebar */
+      @media (min-width: 1100px) and (max-width: 1300px) {
+        :root[data-anti-scroll-feed-preset="bluesky"] #anti-scroll-feed-placeholder {
+          transform: translateX(-105px) !important;
+        }
       }
 
       /* and on a phone its tabs float over the top of the feed */
@@ -801,6 +835,22 @@
     return target.parentElement;
   }
 
+  // sites have their own dark modes, and youtube keeps black text in its one,
+  // so go by what is painted behind the notice
+  function isDarkBehind(element) {
+    const isDark = ([red, green, blue]) => red * 0.299 + green * 0.587 + blue * 0.114 < 128;
+    const channels = (colour) => (colour.match(/^rgba?\((.+)\)$/)?.[1].split(",") || []).map(Number);
+
+    for (let node = element; node; node = node.parentElement) {
+      const background = channels(getComputedStyle(node).backgroundColor);
+      if (background.length === 3 || background[3] > 0.5) return isDark(background);
+    }
+
+    // nothing painted means the browser's own page colour, which root text contrasts with
+    const text = channels(getComputedStyle(document.documentElement).color);
+    return text.length > 0 && !isDark(text);
+  }
+
   function insertFeedPlaceholder(targets) {
     // bluesky keeps every tab's feed in the page, so skip the ones not on show
     const onShow = targets.filter((target) => target.parentElement?.checkVisibility());
@@ -854,6 +904,8 @@
       content.append(heading, copy);
       placeholder.replaceChildren(content);
     }
+
+    placeholder.toggleAttribute("data-dark", isDarkBehind(parent));
 
     if (feedTarget && feedTarget.parentElement === parent) {
       // in a grid the feed can be pinned to a column, so stand in the same one
@@ -1374,6 +1426,9 @@
   } else {
     root.setInterval(notifyLocationChange, 2000);
   }
+
+  // sites on automatic themes repaint with the browser, often without adding anything
+  root.matchMedia?.("(prefers-color-scheme: dark)").addEventListener("change", () => scheduleSurfaceRefresh([]));
 
   // timers stall while the machine sleeps, so re-check schedules and pauses
   // when the tab comes back
